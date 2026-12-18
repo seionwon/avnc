@@ -207,8 +207,8 @@ class Dispatcher(private val activity: VncActivity) {
             return src.isInputMethod
         }
 
-    fun ensureMacNonImeForSoftKeyboard() {
-        viewModel.ensureMacNonImeForSoftKeyboard()
+    fun onMacSoftKeyboardText() {
+        viewModel.macKeyboardSync.onSoftKeyboardText()
     }
 
     fun onMacLanguageRequest(language: InputLanguage) {
@@ -225,17 +225,12 @@ class Dispatcher(private val activity: VncActivity) {
 
     fun onAppleTextInput(deleting: Int, text: String): Boolean {
         val remoteSource = viewModel.remoteKeyboardSource.value
-        if (remoteSource != null && remoteSource.isInputMethod && !remoteSource.secureInput) {
-            // Keep macOS on non-IME keylayout (ABC/US) while Android soft keyboard is typing
-            // so subsequent Hangul & English input flows directly via 0x04 without double-IME.
-            viewModel.ensureMacNonImeForSoftKeyboard()
-        }
-
         if (text.isEmpty()) {
             if (deleting > 0) viewModel.sendTextDiff(deleting, "")
             return true
         }
 
+        if (text.isNotBlank()) onMacSoftKeyboardText()
         if (MacKeyboardSync.shouldUsePasteText(text, remoteSource)) {
             if (deleting > 0) viewModel.sendTextDiff(deleting, "")
             viewModel.pasteText(text)

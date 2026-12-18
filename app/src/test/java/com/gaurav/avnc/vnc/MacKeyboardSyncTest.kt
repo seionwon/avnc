@@ -17,56 +17,35 @@ import org.junit.Test
 
 class MacKeyboardSyncTest {
 
-    private class Harness {
-        val actions = mutableListOf<String>()
-        private var nextTimerId = 1
-        private val pendingTimers = linkedMapOf<Int, () -> Unit>()
-
-        val sync = MacKeyboardSync(
-                selectSource = { id, clear -> actions.add("select:$id:clear=$clear") },
-                toggleSource = { actions.add("toggle") },
-                scheduleTimer = { _, action ->
-                    val id = nextTimerId++
-                    pendingTimers[id] = action
-                    ({ pendingTimers.remove(id) })
-                }
-        )
-
-        fun fireNextTimer(): Boolean {
-            val first = pendingTimers.entries.firstOrNull() ?: return false
-            pendingTimers.remove(first.key)
-            first.value.invoke()
-            return true
-        }
-
-        fun hasPendingTimers(): Boolean = pendingTimers.isNotEmpty()
-    }
+    private val han = RemoteKeyboardSource("org.youknowone.inputmethod.Gureum.han2")
+    private val qwerty = RemoteKeyboardSource("org.youknowone.inputmethod.Gureum.qwerty")
+    private val korean = RemoteKeyboardSource("com.apple.inputmethod.Korean.2SetKorean")
+    private val abc = RemoteKeyboardSource("com.apple.keylayout.ABC")
+    private val us = RemoteKeyboardSource("com.apple.keylayout.US")
+    private val japanese = RemoteKeyboardSource("com.apple.inputmethod.Kotoeri.RomajiTyping.Japanese")
+    private val shortcuts = mutableListOf<RemoteKeyboardSource>()
+    private val sync = MacKeyboardSync { shortcuts.add(it) }
 
     @Test
     fun remoteKeyboardSourceClassification() {
-        val abc = RemoteKeyboardSource("com.apple.keylayout.ABC", secureInput = false, supportsSelection = true)
         assertFalse(abc.isInputMethod)
         assertTrue(abc.isEnglish)
         assertFalse(abc.isKorean)
         assertTrue(abc.matches(InputLanguage.ENGLISH))
         assertFalse(abc.matches(InputLanguage.KOREAN))
 
-        val us = RemoteKeyboardSource("com.apple.keylayout.US", secureInput = false, supportsSelection = true)
         assertFalse(us.isInputMethod)
         assertTrue(us.isEnglish)
 
-        val ko2 = RemoteKeyboardSource("com.apple.inputmethod.Korean.2SetKorean", secureInput = false, supportsSelection = true)
-        assertTrue(ko2.isInputMethod)
-        assertTrue(ko2.isKorean)
-        assertFalse(ko2.isEnglish)
-        assertTrue(ko2.matches(InputLanguage.KOREAN))
+        assertTrue(korean.isInputMethod)
+        assertTrue(korean.isKorean)
+        assertFalse(korean.isEnglish)
+        assertTrue(korean.matches(InputLanguage.KOREAN))
 
-        val gureumKo = RemoteKeyboardSource("org.youknowone.inputmethod.Gureum.han2")
-        assertTrue(gureumKo.isKorean)
-        assertTrue(gureumKo.isInputMethod)
+        assertTrue(han.isKorean)
+        assertTrue(han.isInputMethod)
 
-        val gureumEn = RemoteKeyboardSource("org.youknowone.inputmethod.Gureum.qwerty")
-        assertTrue(gureumEn.isEnglish)
+        assertTrue(qwerty.isEnglish)
     }
 
     @Test
@@ -90,8 +69,6 @@ class MacKeyboardSyncTest {
 
     @Test
     fun shouldUsePasteTextDecisions() {
-        val abc = RemoteKeyboardSource("com.apple.keylayout.ABC")
-        val ko = RemoteKeyboardSource("com.apple.inputmethod.Korean.2SetKorean")
         val secure = RemoteKeyboardSource("com.apple.keylayout.ABC", secureInput = true)
 
         // Confirmed non-IME keylayout (ABC) or unreported (null): both English and Hangul BMP
@@ -104,142 +81,159 @@ class MacKeyboardSyncTest {
         assertTrue(MacKeyboardSync.shouldUsePasteText("😀", abc))
         assertTrue(MacKeyboardSync.shouldUsePasteText("😀", null))
         // Confirmed active macOS Input Method (2SetKorean): safely use atomic PasteText!
-        assertTrue(MacKeyboardSync.shouldUsePasteText("hello", ko))
-        assertTrue(MacKeyboardSync.shouldUsePasteText("한글", ko))
+        assertTrue(MacKeyboardSync.shouldUsePasteText("hello", korean))
+        assertTrue(MacKeyboardSync.shouldUsePasteText("한글", korean))
         // Whitespace/control and secureInput password fields always use 0x04 KeyEvents
-        assertFalse(MacKeyboardSync.shouldUsePasteText(" ", ko))
-        assertFalse(MacKeyboardSync.shouldUsePasteText("\n", ko))
+        assertFalse(MacKeyboardSync.shouldUsePasteText(" ", korean))
+        assertFalse(MacKeyboardSync.shouldUsePasteText("\n", korean))
         assertFalse(MacKeyboardSync.shouldUsePasteText("pass123", secure))
     }
 
     @Test
-    fun initialConnectSyncMatchesAndroidEnglishAgainstMacKorean() {
-        val h = Harness()
-        h.sync.onConnected(InputLanguage.ENGLISH, supportsSelection = true)
-        assertTrue(h.actions.isEmpty()) // waiting briefly for initial 1109
+    fun gureumUsesItsOwnShortcutInBothDirections() {
+        sync.onConnected()
+        sync.onRemoteSourceChanged(han)
+        assertEquals(listOf(han), shortcuts)
+        assertTrue(shortcuts.single().isGureum)
+        sync.onRemoteSourceChanged(qwerty)
+        sync.onSoftKeyboardText()
+        sync.requestLanguage(InputLanguage.ENGLISH)
+        assertEquals(1, shortcuts.size)
 
-        // Mac reports 2SetKorean right after connect -> immediately triggers switch to English
-        h.sync.onRemoteSourceChanged(
-                RemoteKeyboardSource("com.apple.inputmethod.Korean.2SetKorean", false, true)
-        )
-        assertEquals(listOf("toggle"), h.actions)
-        assertEquals(MacKeyboardSync.Phase.TOGGLING, h.sync.phase)
-
-        // Mac confirms ABC -> switch complete!
-        h.sync.onRemoteSourceChanged(
-                RemoteKeyboardSource("com.apple.keylayout.ABC", false, true)
-        )
-        assertEquals(MacKeyboardSync.Phase.IDLE, h.sync.phase)
-        assertFalse(h.hasPendingTimers())
+        sync.toggleLanguage()
+        assertEquals(listOf(han, qwerty), shortcuts)
+        assertTrue(shortcuts.last().isGureum)
+        sync.onRemoteSourceChanged(han)
+        sync.requestLanguage(InputLanguage.KOREAN)
+        assertEquals(2, shortcuts.size)
+        sync.requestLanguage(InputLanguage.ENGLISH)
+        assertEquals(listOf(han, qwerty, han), shortcuts)
     }
 
     @Test
-    fun initialConnectAlreadyMatchedDoesNothing() {
-        val h = Harness()
-        h.sync.onConnected(InputLanguage.KOREAN, supportsSelection = true)
-        h.sync.onRemoteSourceChanged(
-                RemoteKeyboardSource("com.apple.inputmethod.Korean.2SetKorean", false, true)
-        )
-        assertTrue(h.actions.isEmpty())
-        assertEquals(MacKeyboardSync.Phase.IDLE, h.sync.phase)
+    fun noReportOrEmptyReportNeverGuessesAnInputSource() {
+        sync.onConnected()
+        sync.onSoftKeyboardText()
+        sync.onRemoteSourceChanged(RemoteKeyboardSource())
+        sync.onSoftKeyboardText()
+        sync.toggleLanguage()
+        assertTrue(shortcuts.isEmpty())
+        sync.onRemoteSourceChanged(han)
+        assertEquals(listOf(han), shortcuts)
     }
 
     @Test
-    fun initialConnectWhen1109ArrivedBeforeOnConnected() {
-        val h = Harness()
-        // 1109 arrived during rekey before onConnected()
-        h.sync.onRemoteSourceChanged(
-                RemoteKeyboardSource("com.apple.keylayout.ABC", false, true)
-        )
-        assertTrue(h.actions.isEmpty())
-
-        // onConnected sees Android is Korean -> immediately switches Mac!
-        h.sync.onConnected(InputLanguage.KOREAN, supportsSelection = true)
-        assertEquals(listOf("toggle"), h.actions)
+    fun ordinaryMacKoreanUsesTheSystemShortcutOnlyOnce() {
+        sync.onConnected()
+        sync.onRemoteSourceChanged(korean)
+        assertEquals(listOf(korean), shortcuts)
+        assertFalse(shortcuts.single().isGureum)
+        sync.onRemoteSourceChanged(abc)
+        sync.onSoftKeyboardText()
+        sync.requestLanguage(InputLanguage.KOREAN)
+        assertEquals(listOf(korean, abc), shortcuts)
     }
 
     @Test
-    fun threeSourceFallbackSelectLeavingReturning() {
-        val h = Harness()
-        h.sync.onConnected(InputLanguage.ENGLISH, supportsSelection = true)
-        h.sync.onRemoteSourceChanged(RemoteKeyboardSource("com.apple.keylayout.ABC", false, true))
-        assertTrue(h.actions.isEmpty())
-
-        // User switches Android screen keyboard to Korean
-        h.sync.requestLanguage(InputLanguage.KOREAN)
-        assertEquals(listOf("toggle"), h.actions)
-
-        // Control+Space landed on Japanese (3rd input source) -> falls back to 0x1a Selecting!
-        h.sync.onRemoteSourceChanged(
-                RemoteKeyboardSource("com.apple.inputmethod.Kotoeri.RomajiTyping.Japanese", false, true)
-        )
-        assertEquals(
-                listOf("toggle", "select:com.apple.inputmethod.Korean.2SetKorean:clear=true"),
-                h.actions
-        )
-        assertEquals(MacKeyboardSync.Phase.SELECTING, h.sync.phase)
-
-        // Mac reports 2SetKorean -> enters Leaving
-        h.sync.onRemoteSourceChanged(
-                RemoteKeyboardSource("com.apple.inputmethod.Korean.2SetKorean", false, true)
-        )
-        assertEquals(MacKeyboardSync.Phase.LEAVING, h.sync.phase)
-
-        // 0x1a("") causes Mac to revert to Japanese -> enters Returning (Control+Space)
-        h.sync.onRemoteSourceChanged(
-                RemoteKeyboardSource("com.apple.inputmethod.Kotoeri.RomajiTyping.Japanese", false, true)
-        )
-        assertEquals(MacKeyboardSync.Phase.RETURNING, h.sync.phase)
-        assertEquals(
-                listOf("toggle", "select:com.apple.inputmethod.Korean.2SetKorean:clear=true", "toggle"),
-                h.actions
-        )
-
-        // Mac permanently switches to 2SetKorean -> IDLE!
-        h.sync.onRemoteSourceChanged(
-                RemoteKeyboardSource("com.apple.inputmethod.Korean.2SetKorean", false, true)
-        )
-        assertEquals(MacKeyboardSync.Phase.IDLE, h.sync.phase)
+    fun sourceReceivedDuringHandshakeIsHandledOnce() {
+        sync.onRemoteSourceChanged(han)
+        assertTrue(shortcuts.isEmpty())
+        sync.onConnected()
+        sync.onConnected()
+        sync.onRemoteSourceChanged(han.copy())
+        assertEquals(listOf(han), shortcuts)
     }
 
     @Test
-    fun controlSpaceDisabledFallsBackToPinningAndSkipsToggleNextTime() {
-        val h = Harness()
-        h.sync.onConnected(InputLanguage.ENGLISH, supportsSelection = true)
-        h.sync.onRemoteSourceChanged(RemoteKeyboardSource("com.apple.inputmethod.Korean.2SetKorean", false, true))
-
-        // Toggling times out (Control+Space disabled on Mac) -> Selecting ABC
-        assertTrue(h.fireNextTimer())
-        assertEquals(listOf("toggle", "select:com.apple.keylayout.ABC:clear=true"), h.actions)
-
-        // Mac temporarily switches to ABC, then 0x1a("") reverts to 2SetKorean -> Returning (Control+Space)
-        h.sync.onRemoteSourceChanged(RemoteKeyboardSource("com.apple.keylayout.ABC", false, true))
-        h.sync.onRemoteSourceChanged(RemoteKeyboardSource("com.apple.inputmethod.Korean.2SetKorean", false, true))
-        assertEquals(MacKeyboardSync.Phase.RETURNING, h.sync.phase)
-
-        // Returning ALSO times out -> marks Control+Space unavailable and pins ABC without clear!
-        assertTrue(h.fireNextTimer())
-        assertEquals(MacKeyboardSync.Phase.PINNING, h.sync.phase)
-        assertEquals("select:com.apple.keylayout.ABC:clear=false", h.actions.last())
-
-        h.sync.onRemoteSourceChanged(RemoteKeyboardSource("com.apple.keylayout.ABC", false, true))
-        assertEquals(MacKeyboardSync.Phase.IDLE, h.sync.phase)
-
-        // Next switch back to Korean skips Control+Space and goes straight to pinning remembered Korean ID!
-        h.actions.clear()
-        h.sync.requestLanguage(InputLanguage.KOREAN)
-        assertEquals(listOf("select:com.apple.inputmethod.Korean.2SetKorean:clear=false"), h.actions)
+    fun noAckAndRepeatedInputNeverTriggerAnotherAutomaticSwitch() {
+        sync.onConnected()
+        sync.onRemoteSourceChanged(han)
+        repeat(100) {
+            sync.onRemoteSourceChanged(han.copy())
+            sync.onSoftKeyboardText()
+        }
+        assertEquals(listOf(han), shortcuts)
+        // User can explicitly retry a shortcut the Mac ignored.
+        sync.requestLanguage(InputLanguage.ENGLISH)
+        assertEquals(listOf(han, han), shortcuts)
     }
 
     @Test
-    fun secureInputDefersSyncUntilExit() {
-        val h = Harness()
-        h.sync.onConnected(InputLanguage.KOREAN, supportsSelection = true)
-        h.sync.onRemoteSourceChanged(RemoteKeyboardSource("com.apple.keylayout.ABC", secureInput = true, supportsSelection = true))
-        assertTrue(h.actions.isEmpty())
+    fun englishAndUnrelatedLayoutsAreLeftAlone() {
+        for (source in listOf(abc, us, qwerty, japanese,
+                RemoteKeyboardSource("org.youknowone.inputmethod.Gureum.system"),
+                RemoteKeyboardSource("org.youknowone.inputmethod.Gureum.dvorak"),
+                RemoteKeyboardSource("org.youknowone.inputmethod.Gureum.colemak"))) {
+            sync.reset()
+            sync.onConnected()
+            sync.onRemoteSourceChanged(source)
+            sync.onSoftKeyboardText()
+            assertTrue(source.sourceId, shortcuts.isEmpty())
+        }
+    }
 
-        // Leaving password field resumes sync to desired Korean!
-        h.sync.onRemoteSourceChanged(RemoteKeyboardSource("com.apple.keylayout.ABC", secureInput = false, supportsSelection = true))
-        assertEquals(listOf("toggle"), h.actions)
+    @Test
+    fun thirdLayoutAfterSwitchDoesNotTriggerAnotherShortcut() {
+        sync.onConnected()
+        sync.onRemoteSourceChanged(korean)
+        sync.onRemoteSourceChanged(japanese)
+        sync.onSoftKeyboardText()
+        sync.onRemoteSourceChanged(us)
+        sync.onSoftKeyboardText()
+        assertEquals(listOf(korean), shortcuts)
+    }
+
+    @Test
+    fun localSwitchIsRespectedUntilActualAndroidTextInput() {
+        sync.onConnected()
+        sync.onRemoteSourceChanged(qwerty)
+        sync.onRemoteSourceChanged(han)
+        sync.onRemoteSourceChanged(han)
+        assertTrue(shortcuts.isEmpty())
+        sync.onSoftKeyboardText()
+        sync.onSoftKeyboardText()
+        assertEquals(listOf(han), shortcuts)
+        sync.onRemoteSourceChanged(qwerty)
+        sync.onRemoteSourceChanged(han)
+        assertEquals(1, shortcuts.size)
+        sync.onSoftKeyboardText()
+        assertEquals(2, shortcuts.size)
+    }
+
+    @Test
+    fun secureFieldsDoNotSwitchOrReplayOnExit() {
+        sync.onConnected()
+        val secure = han.copy(secureInput = true)
+        sync.onRemoteSourceChanged(secure)
+        sync.requestLanguage(InputLanguage.ENGLISH)
+        sync.toggleLanguage()
+        sync.onSoftKeyboardText()
+        assertFalse(MacKeyboardSync.shouldUsePasteText("한글😀", secure))
+        sync.onRemoteSourceChanged(han)
+        assertTrue(shortcuts.isEmpty())
+        sync.onSoftKeyboardText()
+        assertEquals(listOf(han), shortcuts)
+    }
+
+    @Test
+    fun resetForgetsAllPreviousSessionState() {
+        sync.onConnected()
+        sync.onRemoteSourceChanged(han)
+        sync.reset()
+        sync.toggleLanguage()
+        sync.onSoftKeyboardText()
+        sync.onConnected()
+        sync.onSoftKeyboardText()
+        assertEquals(listOf(han), shortcuts)
+        sync.onRemoteSourceChanged(han)
+        assertEquals(listOf(han, han), shortcuts)
+    }
+
+    @Test
+    fun androidComposedTextCanBeSentWithoutChangingTheGureumLayout() {
+        for (source in listOf(han, qwerty)) {
+            assertTrue(MacKeyboardSync.shouldUsePasteText("안녕 abc", source))
+            assertFalse(MacKeyboardSync.shouldUsePasteText("\n", source))
+        }
     }
 }

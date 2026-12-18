@@ -75,37 +75,22 @@ InputView (BaseInputConnection(this, true))
   │  • batch { ... } + imm.updateSelection(...) on every edit
   │  • BreakIterator deleteBackward() + flush & restartInput() on tap/Enter
   ▼
-Dispatcher / MacKeyboardSync (tracks macOS 1109 KeyboardSource)
-  ├─ macOS on non-IME layout (ABC / US) [Normal Path — auto-selected on connect]
-  │     └─► appleRfbSendTextDiff(backspaces, utf8)
-  │           ONE atomic 0x04 streamWrite:
-  │             [N × XK_BackSpace] + [0x01000000 | cp for Hangul BMP, ASCII for English]
-  │           → Zero clipboard touch, zero Cmd+V, works in Terminal/Chrome/Notes/Spotlight!
-  │
-  └─ macOS in Input Method (2SetKorean) or non-BMP Emoji [Safe Fallback Path]
-        ├─► InputView holds uncommitted composing text locally (prefersCommittedTextOnly)
-        ├─► appleRfbPasteText(utf8):
-        │     ONE atomic streamWrite: [0x1f Transient Pasteboard] + [4 × 0x04 Cmd+V]
-        │     (enabled whenever server accepts 0x15 OR 0x1f; suppresses 0x14 cmd=2 echo;
-        │      restores original Mac clipboard after 1.2s idle)
-        └─► MacKeyboardSync gently returns macOS to ABC/US for subsequent typing
+Dispatcher / MacKeyboardSync (1109 KeyboardSource)
+  ├─ Password field → key events only
+  ├─ Direct keyboard layout → Unicode key events for BMP characters
+  └─ Input method or non-BMP emoji → committed text via transient paste
 ```
 
-#### Key Components
-- **`RemoteKeyboardSource.kt` & `AppleRfb.cpp` (`1109` / `0x1a` / `0x10`)**: Parses macOS `1109 (0x455) KeyboardSource` updates (active TIS source ID and `secureInput` password-field flag) and classifies keylayouts (`com.apple.keylayout.ABC`, `US`) vs Input Methods (`2SetKorean`, `3SetKorean`, Gureum, etc.).
-- **`MacKeyboardSync.kt`**: 5-phase state machine (`TOGGLING → SELECTING → LEAVING → RETURNING → PINNING`) supporting `Control+Space` (`0x10`), `0x1a SelectKeyboardSource + VoidSymbol`, automatic pinning fallback when `Control+Space` is disabled in macOS System Settings, and `secureInput` deferral while typing passwords.
-  - On connect and when using Android's soft keyboard, AVNC places macOS on a non-IME keylayout (`ABC`/`US`) so Android's soft keyboard is the single source of truth for both Korean and English.
-  - Physical Bluetooth/USB hardware keyboards (`event.deviceId != KeyCharacterMap.VIRTUAL_KEYBOARD`) remain free to toggle macOS's native IME via `KEYCODE_LANGUAGE_SWITCH`, `KEYCODE_KANA`, or `KEYCODE_EISU`.
-- **`appleRfbSendTextDiff()` & `appleRfbPasteText()`**:
-  - `appleRfbSendTextDiff()` packs deletions (`XK_BackSpace`) and BMP Unicode codepoints (`0x01000000 | cp`, collapsing `\r\n` → single `XK_Return`) into one encrypted RFB write so live Hangul syllable updates (`ㅎ → 하 → 한`) render atomically without flickering or races.
-  - `supportsApplePasteboard()` enables `0x1f` whenever `serverAccepts(0x1f) || serverAccepts(0x15)`.
-  - `appleRfbPasteText()` packs the `0x1f` zlib-compressed archive (`public.utf8-plain-text` + `org.nspasteboard.TransientType`) and four `0x04` `Cmd+V` events (`0xffeb` Super_L + `'v'`) into a single `streamWrite`, suppresses our own `0x14 cmd=2` pasteboard echo for 3 seconds, and restores the Mac's previous non-transient clipboard after 1.2 seconds of typing idle.
-- **`VirtualKeys.kt`**: Routes AVNC's built-in Virtual Keys text box directly through `inputHandler.onTextInput(0, text)` on Apple sessions so Korean and mixed Korean/English strings work identically there too.
+### Using the Mac keyboard
 
-### Keyboard Behavior Notes
-- **Samsung Keyboard & Gboard**: Switch 한/영 directly on the Android keyboard as usual. Korean syllables compose smoothly and appear live on macOS once macOS is on `ABC`/`US`.
-- **Password Fields (`secureInput == true`)**: macOS reports `secureInput = true`; AVNC defers input-source switching and never uses clipboard paste inside password prompts.
-- **Emoji (Non-BMP)**: Automatically delivered via atomic `PasteText` since macOS `0x04` key events only encode 16-bit BMP `UniChar` values.
+- Switch languages on the Android keyboard as usual. The Mac shares its active input source with other viewers. When AVNC connects or Android sends text, it requests English only if the Mac reports Korean input.
+- **Gureum** uses `Shift+Space`. On a Mac set to Han 2set and QWERTY, this keeps the switch inside Gureum. **The macOS Korean input method** uses `Control+Space` to return to the previous enabled source. The selected source depends on the Mac’s shortcuts and input history.
+- AVNC sends the shortcut once. It never names a layout in a `SelectKeyboardSource` command. It makes no automatic switch for English, missing reports, other languages, password fields or view-only sessions. Focus changes and leaving a password field never replay a request.
+- If the shortcut has been reassigned, choose the desired input source in the Mac input menu. External keyboard language keys still allow an explicit switch. A switch made on the Mac stays in effect until Android sends more text.
+
+### Text delivery
+
+`InputView` keeps composing text on Android while a Mac input method is active, including Gureum QWERTY. `appleRfbPasteText` sends committed text via the transient pasteboard when supported, then sends the four Command+V key events together. AVNC attempts to restore the cached clipboard after 1.2 seconds of inactivity. On a direct layout, `appleRfbSendTextDiff` sends edits as Unicode key events. Secure fields use only key events.
 
 ---
 
@@ -153,7 +138,4 @@ Dispatcher / MacKeyboardSync (tracks macOS 1109 KeyboardSource)
 ./gradlew :app:assembleDebug --no-daemon
 ```
 
-Verified locally:
-- **Native C++ unit & E2E tests** (`AppleRfb.cpp` against OpenSSL 3 + zlib with `-Wall -Wextra -Werror`): **9/9 passed** (wire builders/parsers, `MSG_PEEK`, DH/SRP/RSA/NoAuth/VncAuth-fallback, virtual displays + Display 1 auto-select, `1109`/`0x1a`/`0x10` keyboard & pointer, scroll wheel `0x05`, `0x15`-only pasteboard + atomic `0x1f + 0x04 Cmd+V` + clipboard restore, atomic `appleRfbSendTextDiff`, 2-stage framebuffer stall watchdog).
-- **Android JVM unit tests**: **12/12 passed** (`MacKeyboardSyncTest`: 9/9, `RemoteDisplayTest`: 3/3).
-- **AndroidTest Kotlin compilation & debug APK build**: passed (`app/build/outputs/apk/debug/AVNC-v3.3.5.apk`).
+The [change history](기능%20추가%20history.md) records version-specific checks, including the Android emulator and macOS input-source tests.

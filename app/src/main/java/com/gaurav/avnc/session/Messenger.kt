@@ -11,6 +11,7 @@ package com.gaurav.avnc.session
 import android.graphics.PointF
 import android.util.Log
 import com.gaurav.avnc.vnc.PointerButton
+import com.gaurav.avnc.vnc.RemoteKeyboardSource
 import com.gaurav.avnc.vnc.VncClient
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -84,12 +85,8 @@ class Messenger(private val client: VncClient) {
         return execute { client.sendKeyEvent(keySym, xtCode, isDown) }
     }
 
-    fun selectKeyboardSource(sourceId: String, clearAfter: Boolean = true) {
-        execute { client.selectKeyboardSource(sourceId, clearAfter) }
-    }
-
-    fun toggleInputSource() {
-        execute { client.toggleInputSource() }
+    fun toggleInputSource(expected: RemoteKeyboardSource) {
+        execute { client.toggleInputSource(expected) }
     }
 
     fun sendTextDiff(backspaces: Int, text: String) {

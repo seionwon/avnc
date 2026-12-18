@@ -1,9 +1,9 @@
 # AVNC Android 릴리스 · seionwon/avnc
 
 <!-- release-notes:start -->
-**[Android APK 다운로드 / Download APK](https://github.com/seionwon/avnc/raw/refs/heads/master/downloads/AVNC-v3.3.12-seionwon.apk)** · 9.7 MiB
+**[Android APK 다운로드 / Download APK](https://github.com/seionwon/avnc/raw/refs/heads/master/downloads/AVNC-v3.3.13-seionwon.apk)** · 9.7 MiB
 
-**3.3.12-seionwon** · Android 5.0 이상 · 디버그 빌드 (Debug)
+**3.3.13-seionwon** · Android 5.0 이상 · 디버그 빌드 (Debug)
 
 한 APK에 ARM64와 ARMv7 버전이 함께 들어 있습니다.
 <!-- release-notes:end -->
@@ -51,13 +51,10 @@ Connect to a macOS host with up to **6 monitors** and view **only the single dis
 ### 2. Reliable Korean (Hangul) & English Input on macOS / macOS 한글·영문 입력 문제 근본 해결
 Fixes broken Korean composition, dropped Hangul, `ㅁㅠㅊ` / `gksrmf` language mismatches, and clipboard paste races when typing from Android on-screen keyboards (Samsung Keyboard, Gboard, etc.) to macOS:
 - **Full Android IME Editor Sync (`InputView.kt`)**: Proper `Selection(0, 0)` initialization, `EditorInfoCompat.setInitialSurroundingText`, batched edits, `InputMethodManager.updateSelection(...)` reporting on every edit, `BreakIterator`-aware Backspace, and clean flush + `restartInput` on focus/tap transitions so Samsung Keyboard & Gboard compose Hangul syllables reliably.
-- **No Double-IME Conflict + Direct `0x04` Unicode Hangul**: Monitors macOS input source (`1109 KeyboardSource`) and keeps macOS on a non-IME keylayout (`ABC`/`US`) via `MacKeyboardSync` when using Android's soft keyboard, allowing `ScreensharingAgent` to type **both Hangul and English directly via atomic `0x04` Unicode diffs (`0x01000000 | codepoint`)** with zero clipboard hacks.
-- **Atomic `PasteText` Fallback (`0x1f` + `0x04 Cmd+V`)**: Fixes `0x15` (`AutoPasteboard`) capability detection, packs transient `0x1f` pasteboard (`org.nspasteboard.TransientType`) + `0x04 Cmd+V` into a single atomic write with echo suppression and automatic clipboard restoration when macOS is in an IME or sending non-BMP emoji, while keeping physical hardware keyboard language-switch keys independent.
+- **Mac keyboard shortcuts** — When the Mac reports Korean input, AVNC sends one `Shift+Space` for Gureum or `Control+Space` for the system input method. It never requests a layout by ID. If no report arrives, AVNC leaves the input source alone.
+- **Text entry** — Android composes Korean locally. AVNC sends Unicode key events on a direct layout and committed text via transient paste while an input method is active. Password fields use key events only.
 
-안드로이드 스크린 키보드(삼성 키보드·Gboard 등)로 맥에 한글/영문을 입력할 때 발생하던 자모 깨짐, 누락, `ㅁㅠㅊ`/`gksrmf` 오입력, 클립보드 충돌을 근본적으로 해결했습니다:
-- **Android IME 조합·선택 상태 동기화 (`InputView.kt`)**: `Selection(0, 0)` 초기화, `EditorInfoCompat.setInitialSurroundingText`, 배치 편집 및 매 편집마다 `imm.updateSelection(...)` 보고, `BreakIterator` 기반 백스페이스 처리로 삼성 키보드와 Gboard의 한글 조합을 정상화했습니다.
-- **이중 IME 충돌 제거 & 직접 `0x04` 유니코드 한글 입력**: `1109 KeyboardSource`와 `MacKeyboardSync`로 Android 스크린 키보드 사용 시 맥을 비-IME(`ABC`/`US`) 상태로 유지해, 백스페이스와 완성 음절을 단일 패킷(`appleRfbSendTextDiff`, `0x01000000 | cp`)으로 지연 없이 직접 입력합니다.
-- **원자적 `PasteText` 폴백**: `0x15`(`AutoPasteboard`) 능력 판정을 보완하고, 맥이 아직 IME 상태이거나 이모지를 보낼 때만 조합 완료 텍스트를 `0x1f` Transient 페이스트보드 + `0x04 Cmd+V` 단일 패킷으로 안전하게 전달한 뒤 기존 맥 클립보드를 복원합니다.
+안드로이드 화면 키보드에서 한글과 영문을 전환하면 됩니다. 맥의 한글 입력을 확인했을 때만 구름 입력기에는 `Shift+Space`, 맥 기본 입력기에는 `Control+Space`를 한 번 보냅니다. 이미 영문이거나 입력 상태를 알 수 없으면 그대로 둡니다. 응답이 늦어도 `U.S.`나 `ABC`를 이름으로 지정하지 않습니다.
 
 👉 Full details: **[English Guide — Korean & English Input](../docs/MACOS_GUIDE.md#2-korean-hangul--english-input-on-macos)** | **[한국어 가이드 — 한글·영문 입력 해결](../docs/MACOS_GUIDE.ko.md#2-안드로이드-스크린-키보드-한글영문-입력-문제-근본-해결)**
 

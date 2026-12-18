@@ -70,7 +70,7 @@ class InputView(context: Context?, attrs: AttributeSet? = null) : View(context, 
     /**
      * Full-editor InputConnection supporting Hangul/CJK composition, live diffing when
      * macOS accepts direct 0x04 Unicode keysyms (ABC/US layout), and committed-only
-     * flushing when macOS is temporarily in an Input Method (PasteText fallback).
+     * flushing when macOS is in an Input Method (including Gureum QWERTY).
      */
     inner class InputConnection : BaseInputConnection(this, true) {
 
@@ -243,7 +243,6 @@ class InputView(context: Context?, attrs: AttributeSet? = null) : View(context, 
         imeVisible = visible
         Log.d(TAG, "onImeVisibilityChanged: visible=$visible focused=$isFocused active=${imm?.isActive(this)}")
         if (visible) {
-            inputHandler?.ensureMacNonIme()
             if (isFocused && imm?.isActive(this) != true) {
                 post {
                     if (isFocused && imeVisible && imm?.isActive(this) != true) {
@@ -258,7 +257,6 @@ class InputView(context: Context?, attrs: AttributeSet? = null) : View(context, 
 
     fun onWindowFocusGained() {
         if (imeVisible) {
-            inputHandler?.ensureMacNonIme()
             if (isFocused && imm?.isActive(this) != true) {
                 post {
                     if (isFocused && imeVisible && imm?.isActive(this) != true) {
@@ -503,7 +501,6 @@ class InputView(context: Context?, attrs: AttributeSet? = null) : View(context, 
         outAttrs.initialCapsMode = 0
         EditorInfoCompat.setInitialSurroundingText(outAttrs, document)
 
-        inputHandler?.ensureMacNonIme()
         Log.d(TAG, "onCreateInputConnection: focused=$isFocused apple=${inputHandler?.isAppleSession} secure=$isSecure")
         return InputConnection()
     }

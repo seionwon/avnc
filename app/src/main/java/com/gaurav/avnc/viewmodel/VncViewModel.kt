@@ -14,8 +14,6 @@ import android.content.pm.ActivityInfo
 import android.graphics.RectF
 import android.media.ToneGenerator
 import android.os.Build
-import android.os.Handler
-import android.os.Looper
 import android.util.Log
 import android.view.inputmethod.InputMethodManager
 import android.widget.Toast
@@ -202,18 +200,9 @@ class VncViewModel(app: Application) : BaseViewModel(app) {
 
     val isAppleKeyboardSyncSupported get() = client?.isAppleKeyboardSyncSupported == true
 
-    private val mainHandler = Handler(Looper.getMainLooper())
     private var clipboardRestoreJob: Job? = null
 
-    val macKeyboardSync = MacKeyboardSync(
-            selectSource = { sourceId, clearAfter -> messenger?.selectKeyboardSource(sourceId, clearAfter) },
-            toggleSource = { messenger?.toggleInputSource() },
-            scheduleTimer = { delayMs, action ->
-                val runnable = Runnable { action() }
-                mainHandler.postDelayed(runnable, delayMs)
-                ({ mainHandler.removeCallbacks(runnable) })
-            }
-    )
+    val macKeyboardSync = MacKeyboardSync { source -> messenger?.toggleInputSource(source) }
 
     /**
      * Used for sending events to remote server.
@@ -478,19 +467,6 @@ class VncViewModel(app: Application) : BaseViewModel(app) {
         }
     }
 
-    /**
-     * Ensures macOS is on a non-IME keylayout (`com.apple.keylayout.ABC` / `US`) so
-     * Android's on-screen keyboard (both Korean and English) can deliver BMP Unicode
-     * directly via 0x04 without double-IME conflicts or clipboard races.
-     */
-    fun ensureMacNonImeForSoftKeyboard() {
-        if (!connected || !isAppleKeyboardSyncSupported) return
-        val src = remoteKeyboardSource.value
-        if (src != null && src.isInputMethod && !src.secureInput) {
-            macKeyboardSync.requestLanguage(InputLanguage.ENGLISH)
-        }
-    }
-
     fun detectCurrentAndroidKeyboardLanguage(): InputLanguage? {
         val imm = app.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager ?: return null
         val subtype = runCatching { imm.currentInputMethodSubtype }.getOrNull() ?: return null
@@ -596,11 +572,7 @@ class VncViewModel(app: Application) : BaseViewModel(app) {
                 checkClipboardConsent()
 
                 if (vncClient.isAppleKeyboardSyncSupported) {
-                    // Always place macOS on a non-IME layout (ABC/US) on connect so Android's
-                    // soft keyboard is the single source of truth for Korean & English input:
-                    // ScreensharingAgent delivers both English and Hangul BMP directly via 0x04
-                    // when macOS is not in an Input Method (no double-IME conflict, no ㅁㅠㅊ).
-                    macKeyboardSync.onConnected(InputLanguage.ENGLISH, supportsSelection = true)
+                    macKeyboardSync.onConnected()
                 }
 
                 rememberLoginInfo()
@@ -703,8 +675,8 @@ class VncViewModel(app: Application) : BaseViewModel(app) {
 
         override fun onKeyboardSourceChanged(source: RemoteKeyboardSource) {
             launchMain {
-                remoteKeyboardSource.value = source
                 macKeyboardSync.onRemoteSourceChanged(source)
+                remoteKeyboardSource.value = source
             }
         }
 

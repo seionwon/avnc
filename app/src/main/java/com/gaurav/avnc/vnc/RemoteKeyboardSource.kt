@@ -9,8 +9,7 @@
 package com.gaurav.avnc.vnc
 
 /**
- * Simplified input language state synchronized between Android's on-screen
- * keyboard and macOS Screen Sharing's active TIS input source.
+ * Languages handled by the explicit hardware language keys.
  */
 enum class InputLanguage {
     ENGLISH,
@@ -23,9 +22,11 @@ enum class InputLanguage {
  */
 data class RemoteKeyboardSource(
         val sourceId: String = "",
-        val secureInput: Boolean = false,
-        val supportsSelection: Boolean = false
+        val secureInput: Boolean = false
 ) {
+    val isGureum: Boolean
+        get() = sourceId.startsWith("org.youknowone.inputmethod.Gureum.", ignoreCase = true)
+
     /**
      * True when macOS is currently using an Input Method (e.g. Korean 2-Set,
      * Chinese Pinyin, Japanese Kotoeri) rather than a direct keyboard layout
@@ -37,13 +38,17 @@ data class RemoteKeyboardSource(
     val isKorean: Boolean
         get() = sourceId.contains("Korean", ignoreCase = true) ||
                 sourceId.contains("Hangul", ignoreCase = true) ||
-                sourceId.contains("Gureum.han", ignoreCase = true)
+                (isGureum && sourceId.substringAfterLast('.').startsWith("han", ignoreCase = true))
 
     val isEnglish: Boolean
-        get() = sourceId.isNotEmpty() && !isKorean &&
-                (sourceId.startsWith("com.apple.keylayout.") ||
-                 sourceId.contains("Gureum.qwerty", ignoreCase = true) ||
-                 sourceId.contains("Gureum.roman", ignoreCase = true))
+        get() = when {
+            isKorean -> false
+            isGureum -> when (sourceId.substringAfterLast('.').lowercase()) {
+                "qwerty", "roman", "system", "dvorak", "colemak" -> true
+                else -> false
+            }
+            else -> sourceId.startsWith("com.apple.keylayout.")
+        }
 
     fun matches(language: InputLanguage): Boolean = when (language) {
         InputLanguage.KOREAN -> isKorean

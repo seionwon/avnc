@@ -84,8 +84,8 @@ static const uint8_t  kMacKeyFlagPreferCode   = 0x02u;
 static const uint16_t kMacKeyCodeV            = 9;
 static const uint16_t kMacKeyCodeSpace        = 49;
 static const uint16_t kMacKeyCodeCommand      = 55;
+static const uint16_t kMacKeyCodeShift        = 56;
 static const uint16_t kMacKeyCodeControl      = 59;
-static const uint32_t kKeySymVoid             = 0x00ffffffu;
 static const size_t   kMaxSavedClipboardBytes = 256u * 1024u;
 static const uint64_t kPasteboardEchoSupprMs  = 3000ULL;
 
@@ -448,11 +448,7 @@ struct AppleRfbClient {
     size_t cursorCount;
     size_t cursorEvictIdx;
 
-    // Keyboard input source (encoding 1109) & pasteboard echo/restore state
-    char keyboardSourceId[256];
-    bool keyboardSecureInput;
-    bool hasKeyboardSource;
-
+    // Pasteboard echo/restore state
     pthread_mutex_t clipMutex;
     bool clipMutexInit;
     uint8_t *savedClipboardArchive;
@@ -1025,30 +1021,6 @@ bool appleRfbParseKeyboardSource(const uint8_t *payload, size_t len,
 
     if (secureInputOut)
         *secureInputOut = (flags & 0x01u) != 0;
-    return true;
-}
-
-bool appleRfbBuildKeyboardSourceMessage(const char *sourceId,
-                                        uint8_t *out, size_t outCap, size_t *outLen) {
-    if (!out || !outLen)
-        return false;
-    size_t idLen = sourceId ? strlen(sourceId) : 0u;
-    if (idLen > 65531u)
-        return false;
-    size_t bodyLen = 4u + idLen;
-    size_t total = 4u + bodyLen;
-    if (outCap < total)
-        return false;
-
-    out[0] = 0x1a;
-    out[1] = 0;
-    putBe16(out + 2, (uint16_t) bodyLen);
-    putBe16(out + 4, 1u);
-    putBe16(out + 6, (uint16_t) idLen);
-    if (idLen > 0)
-        memcpy(out + 8, sourceId, idLen);
-
-    *outLen = total;
     return true;
 }
 
@@ -2576,16 +2548,8 @@ static bool handleKeyboardSource(AppleRfbClient *c) {
         return true;
     }
 
-    snprintf(c->keyboardSourceId, sizeof(c->keyboardSourceId), "%s", sourceId);
-    c->keyboardSecureInput = secureInput;
-    c->hasKeyboardSource = true;
-
-    logInfo(c, "AppleRfb: keyboard source='%s' secure=%d supportsSel=%d",
-            sourceId, secureInput ? 1 : 0, serverAccepts(c, 0x1a) ? 1 : 0);
-
-    if (c->cbs.onKeyboardSourceChanged) {
-        c->cbs.onKeyboardSourceChanged(c->userCtx, sourceId, secureInput, serverAccepts(c, 0x1a));
-    }
+    if (c->cbs.onKeyboardSourceChanged)
+        c->cbs.onKeyboardSourceChanged(c->userCtx, sourceId, secureInput);
     return true;
 }
 
@@ -3754,69 +3718,49 @@ bool appleRfbSendCutText(AppleRfbClient *c, const char *text, int len, bool isUt
     return ok;
 }
 
-bool appleRfbSelectKeyboardSource(AppleRfbClient *c, const char *sourceId, bool clearAfter) {
-    if (!c || c->viewOnly || !sourceId || !serverAccepts(c, 0x1a))
-        return false;
-
-    size_t idLen = strlen(sourceId);
-    if (idLen == 0 || idLen > 512u)
-        return false;
-
-    uint8_t buf[8u + 512u + 8u + 8u];
-    size_t firstLen = 0;
-    if (!appleRfbBuildKeyboardSourceMessage(sourceId, buf, sizeof(buf), &firstLen))
-        return false;
-
-    // Follow with VoidSymbol key-up (0x04) to make screensharingd apply TISSelectInputSource
-    size_t pos = firstLen;
-    buf[pos + 0] = 0x04;
-    buf[pos + 1] = 0;
-    buf[pos + 2] = 0;
-    buf[pos + 3] = 0;
-    putBe32(buf + pos + 4, kKeySymVoid);
-    pos += 8u;
-
-    if (clearAfter) {
-        size_t clearLen = 0;
-        if (!appleRfbBuildKeyboardSourceMessage("", buf + pos, sizeof(buf) - pos, &clearLen))
-            return false;
-        pos += clearLen;
-    }
-
-    logInfo(c, "AppleRfb: SelectKeyboardSource '%s' (clearAfter=%d)", sourceId, clearAfter ? 1 : 0);
+// Keep modifier down, key down/up and modifier up together, including the
+// plain KeyEvent fallback used when the server cannot accept physical keys.
+static bool sendMacShortcut(AppleRfbClient *c, uint16_t modifierCode, uint32_t modifierSym,
+                            uint16_t keyCode, uint32_t keySym) {
+    if (!c || c->viewOnly) return false;
     markInputActivity(c, nowMonotonicMs());
-    return streamWrite(c, buf, pos);
-}
-
-bool appleRfbSendMacKeyCode(AppleRfbClient *c, uint16_t macKeyCode, uint32_t keysym, bool down) {
-    if (!c || c->viewOnly)
-        return false;
-
-    if (serverAccepts(c, 0x10) && c->hasWrapKey) {
-        uint8_t keyCopy[16];
+    uint8_t keyCopy[16];
+    bool hasKey = false;
+    if (serverAccepts(c, 0x10)) {
         pthread_mutex_lock(&c->writeMutex);
-        memcpy(keyCopy, c->wrapKey, sizeof(keyCopy));
+        hasKey = c->hasWrapKey;
+        if (hasKey) memcpy(keyCopy, c->wrapKey, sizeof(keyCopy));
         pthread_mutex_unlock(&c->writeMutex);
-
-        uint8_t msg[18];
-        if (appleRfbBuildEncryptedKeyMessage(keyCopy, macKeyCode, keysym, down, msg)) {
-            markInputActivity(c, nowMonotonicMs());
-            return streamWrite(c, msg, sizeof(msg));
-        }
     }
 
-    return appleRfbSendKeyEvent(c, keysym, down);
+    if (hasKey) {
+        uint8_t batch[4 * 18];
+        if (appleRfbBuildEncryptedKeyMessage(keyCopy, modifierCode, modifierSym, true,  batch) &&
+            appleRfbBuildEncryptedKeyMessage(keyCopy, keyCode,      keySym,      true,  batch + 18) &&
+            appleRfbBuildEncryptedKeyMessage(keyCopy, keyCode,      keySym,      false, batch + 36) &&
+            appleRfbBuildEncryptedKeyMessage(keyCopy, modifierCode, modifierSym, false, batch + 54))
+            return streamWrite(c, batch, sizeof(batch));
+    }
+
+    uint8_t batch[4 * 8] = {};
+    auto putKey = [&](size_t index, uint32_t sym, bool down) {
+        uint8_t *msg = batch + index * 8;
+        msg[0] = 0x04;
+        msg[1] = down ? 1u : 0u;
+        putBe32(msg + 4, sym);
+    };
+    putKey(0, modifierSym, true);
+    putKey(1, keySym, true);
+    putKey(2, keySym, false);
+    putKey(3, modifierSym, false);
+    return streamWrite(c, batch, sizeof(batch));
 }
 
-bool appleRfbToggleInputSource(AppleRfbClient *c) {
-    if (!c || c->viewOnly)
-        return false;
-
-    logInfo(c, "AppleRfb: ToggleInputSource (Control+Space)");
-    return appleRfbSendMacKeyCode(c, kMacKeyCodeControl, 0xffe3u, true) &&
-           appleRfbSendMacKeyCode(c, kMacKeyCodeSpace,   0x0020u, true) &&
-           appleRfbSendMacKeyCode(c, kMacKeyCodeSpace,   0x0020u, false) &&
-           appleRfbSendMacKeyCode(c, kMacKeyCodeControl, 0xffe3u, false);
+bool appleRfbToggleInputSource(AppleRfbClient *c, bool useShift) {
+    // Never send SelectKeyboardSource (0x1a). It can enable a layout that
+    // the Mac user deliberately removed, affecting other viewers as well.
+    return sendMacShortcut(c, useShift ? kMacKeyCodeShift : kMacKeyCodeControl,
+                           useShift ? 0xffe1u : 0xffe3u, kMacKeyCodeSpace, 0x0020u);
 }
 
 static size_t decodeNextUtf8Codepoint(const uint8_t *s, size_t len, uint32_t *cpOut) {
@@ -3945,44 +3889,7 @@ bool appleRfbPasteText(AppleRfbClient *c, const char *utf8, int len) {
     // Allow screensharingd -> ScreensharingAgent -> pboard IPC to commit the
     // transient pasteboard item before injecting Cmd+V.
     usleep(15000);
-
-    uint8_t keyCopy[16];
-    bool hasKey = false;
-    if (serverAccepts(c, 0x10)) {
-        pthread_mutex_lock(&c->writeMutex);
-        hasKey = c->hasWrapKey;
-        if (hasKey) memcpy(keyCopy, c->wrapKey, sizeof(keyCopy));
-        pthread_mutex_unlock(&c->writeMutex);
-    }
-
-    // Prefer layout-independent physical Command(55) + V(9) via 0x10 EncryptedKey so
-    // Cmd+V works reliably even when macOS is currently in a Korean/CJK Input Method.
-    if (hasKey) {
-        uint8_t encBatch[72];
-        if (appleRfbBuildEncryptedKeyMessage(keyCopy, kMacKeyCodeCommand, 0xffebu, true,  encBatch + 0) &&
-            appleRfbBuildEncryptedKeyMessage(keyCopy, kMacKeyCodeV,       0x0076u, true,  encBatch + 18) &&
-            appleRfbBuildEncryptedKeyMessage(keyCopy, kMacKeyCodeV,       0x0076u, false, encBatch + 36) &&
-            appleRfbBuildEncryptedKeyMessage(keyCopy, kMacKeyCodeCommand, 0xffebu, false, encBatch + 54)) {
-            return streamWrite(c, encBatch, sizeof(encBatch));
-        }
-    }
-
-    uint8_t keyBatch[32];
-    size_t o = 0;
-    auto putKey04 = [&](bool down, uint32_t sym) {
-        keyBatch[o + 0] = 0x04;
-        keyBatch[o + 1] = down ? 1u : 0u;
-        keyBatch[o + 2] = 0;
-        keyBatch[o + 3] = 0;
-        putBe32(keyBatch + o + 4, sym);
-        o += 8u;
-    };
-    putKey04(true,  0xffebu); // XK_Super_L (Command) down
-    putKey04(true,  0x0076u); // 'v' down
-    putKey04(false, 0x0076u); // 'v' up
-    putKey04(false, 0xffebu); // XK_Super_L (Command) up
-
-    return streamWrite(c, keyBatch, sizeof(keyBatch));
+    return sendMacShortcut(c, kMacKeyCodeCommand, 0xffebu, kMacKeyCodeV, 0x0076u);
 }
 
 bool appleRfbRestoreClipboard(AppleRfbClient *c) {
@@ -4095,6 +4002,7 @@ bool appleRfbSupportsVirtualDisplay(const AppleRfbClient *c) {
 }
 
 bool appleRfbSupportsKeyboardSync(const AppleRfbClient *c) {
+    // Use the server capability bit for detection only. We never send 0x1a.
     return c && c->extended && (serverAccepts(c, 0x1a) || (serverAccepts(c, 0x10) && c->hasWrapKey));
 }
 

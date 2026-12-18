@@ -77,37 +77,22 @@ InputView (BaseInputConnection(this, true))
   │  • batch { ... } + 매 편집마다 imm.updateSelection(...) 보고
   │  • BreakIterator 기반 deleteBackward() + 화면 터치/엔터 시 조합 flush 후 restartInput()
   ▼
-Dispatcher / MacKeyboardSync (macOS 1109 KeyboardSource 실시간 추적)
-  ├─ macOS가 비-IME 레이아웃(ABC / US)일 때 [기본 고속 경로 — 접속 시 자동 전환]
-  │     └─► appleRfbSendTextDiff(backspaces, utf8)
-  │           단일 원자 0x04 streamWrite:
-  │             [N × XK_BackSpace] + [한글 BMP 0x01000000 | cp, 영문 ASCII]
-  │           → 클립보드/Cmd+V 미사용, 터미널·Chrome·Notes·Spotlight 모든 앱에서 즉시 입력!
-  │
-  └─ macOS가 IME(2SetKorean) 상태이거나 이모지(non-BMP)일 때 [안전 폴백 경로]
-        ├─► InputView가 조합 완료 텍스트만 전송 (prefersCommittedTextOnly)
-        ├─► appleRfbPasteText(utf8):
-        │     단일 원자 streamWrite: [0x1f Transient 페이스트보드] + [0x04 Cmd+V × 4]
-        │     (서버가 0x15 또는 0x1f 광고 시 활성화, 0x14 cmd=2 에코 억제,
-        │      입력 종료 1.2초 후 기존 맥 클립보드 자동 복원)
-        └─► MacKeyboardSync가 백그라운드에서 macOS를 ABC/US로 전환해 이후 고속 경로 복귀
+Dispatcher / MacKeyboardSync (1109 KeyboardSource)
+  ├─ 암호 입력창 → 키 이벤트만 전송
+  ├─ 일반 자판 → BMP 문자를 유니코드 키 이벤트로 전송
+  └─ 입력기 사용 중 또는 BMP 밖 이모지 → 확정한 글을 임시로 붙여넣기
 ```
 
-#### 핵심 구성 요소
-- **`RemoteKeyboardSource.kt` & `AppleRfb.cpp` (`1109` / `0x1a` / `0x10`)**: macOS `1109(0x455) KeyboardSource`를 파싱해 현재 입력 소스 ID와 보안 입력(`secureInput`, 암호창) 여부를 추적하고, 비-IME 레이아웃(`ABC`/`US`)과 IME(`2SetKorean`/`3SetKorean`/구름 입력기)를 구분합니다.
-- **`MacKeyboardSync.kt`**: `TOGGLING → SELECTING → LEAVING → RETURNING → PINNING` 5단계 상태 머신으로 `Control+Space`(`0x10`), `0x1a SelectKeyboardSource + VoidSymbol`, `Control+Space`가 꺼진 맥을 위한 `0x1a` 고정 폴백(`PINNING`), 암호 입력창(`secureInput`) 전환 보류를 처리합니다.
-  - 접속 시 및 안드로이드 스크린 키보드 사용 시 맥을 `ABC`/`US`로 유지해 안드로이드 스크린 키보드의 한/영 전환이 지연 없이 그대로 반영되도록 했습니다.
-  - 외장 블루투스/USB 물리 키보드(`event.deviceId != KeyCharacterMap.VIRTUAL_KEYBOARD`)는 하드웨어 한/영 키(`KEYCODE_LANGUAGE_SWITCH`, `KEYCODE_KANA`, `KEYCODE_EISU`)로 macOS 자체 IME를 토글해 사용할 수 있습니다.
-- **`appleRfbSendTextDiff()` & `appleRfbPasteText()`**:
-  - `appleRfbSendTextDiff()`는 백스페이스(`XK_BackSpace`)와 BMP 유니코드 키심(`0x01000000 | cp`, `\r\n`은 단일 `XK_Return`으로 정규화)을 **단일 암호화 레코드**로 묶어 보내므로 `ㅎ → 하 → 한` 실시간 한글 조합이 끊김 없이 표시됩니다.
-  - `supportsApplePasteboard()`가 `serverAccepts(0x1f) || serverAccepts(0x15)`를 모두 인정해 실제 macOS 서버에서도 `0x1f` 폴백이 확실히 작동합니다.
-  - `appleRfbPasteText()`는 `0x1f` Transient 페이스트보드(`public.utf8-plain-text` + `org.nspasteboard.TransientType`)와 `0x04 Cmd+V`(`0xffeb`, `'v'`)를 **단일 `streamWrite`**로 원자 전송하고, 3초간 자체 에코(`0x14 cmd=2`)를 억제한 뒤 1.2초 후 기존 맥 클립보드를 복원합니다.
-- **`VirtualKeys.kt`**: AVNC 가상 키보드의 텍스트 입력창(`handleTextBoxAction`)도 Apple 세션에서는 `inputHandler.onTextInput(0, text)` 경로를 직접 타도록 통합해 한글·영문 혼합 입력이 동일하게 작동합니다.
+### 한영 전환
 
-### 사용 참고 사항
-- **삼성 키보드 & Gboard**: 평소처럼 안드로이드 키보드의 **한/영** 키로 전환하며 입력하면 됩니다. 맥이 `ABC`/`US` 상태일 때 한글 자모 조합이 실시간으로 화면에 반영됩니다.
-- **암호 입력창(`secureInput == true`)**: macOS가 보안 입력 상태를 알리면 입력 소스 강제 전환을 보류하고 클립보드 붙여넣기를 사용하지 않습니다.
-- **이모지(non-BMP)**: macOS `0x04` 키 이벤트는 16비트 BMP `UniChar`만 지원하므로 이모지는 자동으로 원자적 `PasteText` 경로로 전달됩니다.
+- 안드로이드에서는 평소처럼 화면 키보드의 한/영 키를 사용하세요. 같은 맥을 여러 곳에서 사용하면 입력 상태도 공유됩니다. AVNC는 접속하거나 안드로이드에서 글을 보낼 때 맥이 한글 입력 상태라고 알려 온 경우에만 영문 전환을 시도합니다.
+- **구름 입력기**에서는 `Shift+Space`를 한 번 보냅니다. 구름에서 Han 2set과 QWERTY를 한 쌍으로 쓸 때 이 두 모드 사이를 오갈 수 있습니다. **맥 기본 한글 입력기**에서는 `Control+Space`를 한 번 보냅니다. 이 키로 돌아가는 입력 소스는 맥의 단축키 설정과 직전에 사용한 자판에 따라 달라집니다.
+- 이미 영문이거나 다른 언어를 쓰고 있을 때, 입력 상태를 알 수 없을 때, 암호 입력창이나 보기 전용 접속에서는 자동 전환하지 않습니다. 응답이 늦어도 `U.S.`나 `ABC`를 이름으로 지정하지 않습니다. 창을 다시 열거나 암호 입력을 마친 뒤에 이전 요청을 반복하지도 않습니다.
+- 단축키를 바꿔 둔 맥에서는 입력 메뉴에서 원하는 자판을 고르세요. 외장 키보드의 한/영 키로도 직접 전환할 수 있습니다. 맥에서 직접 한글로 전환한 경우 안드로이드에서 다음 글을 보낼 때까지 그대로 둡니다.
+
+### 글을 전달하는 방식
+
+맥에서 구름 QWERTY를 포함한 입력기를 사용하면 `InputView`가 조합 중인 글을 안드로이드에 보관합니다. 붙여넣기를 지원하는 맥에서는 `appleRfbPasteText`가 확정한 글을 임시 클립보드로 전송한 뒤 `Command+V` 키의 누름과 뗌을 한꺼번에 보냅니다. 입력이 1.2초 동안 없으면 보관해 둔 클립보드 복원을 시도합니다. 일반 자판에서는 `appleRfbSendTextDiff`가 유니코드 키 이벤트로 글을 보냅니다. 암호 입력창에는 키 이벤트만 전달합니다.
 
 ---
 
@@ -154,7 +139,4 @@ Dispatcher / MacKeyboardSync (macOS 1109 KeyboardSource 실시간 추적)
 ./gradlew :app:assembleDebug --no-daemon
 ```
 
-로컬 검증 결과:
-- **네이티브 C++ 단위·E2E 테스트** (`AppleRfb.cpp`, OpenSSL 3 + zlib, `-Wall -Wextra -Werror`): **9/9 통과** (와이어 빌더/파서, `MSG_PEEK`, DH/SRP/RSA/NoAuth/VncAuth 폴백, 가상 디스플레이 + 디스플레이 1 자동 선택, `1109`/`0x1a`/`0x10` 키보드·포인터, 스크롤 휠 `0x05`, `0x15` 단독 서버의 원자적 `0x1f + 0x04 Cmd+V` + 클립보드 복원, 원자적 `appleRfbSendTextDiff`, 2단계 프레임 정지 워치독).
-- **Android JVM 단위 테스트**: **12/12 통과** (`MacKeyboardSyncTest` 9/9, `RemoteDisplayTest` 3/3).
-- **Android 계측 테스트 컴파일 및 디버그 APK 빌드**: 통과 (`app/build/outputs/apk/debug/AVNC-v3.3.5.apk`).
+안드로이드 에뮬레이터와 맥 입력기 전환을 포함한 버전별 검증 내역은 [기능 추가 이력](기능%20추가%20history.md)에서 확인할 수 있습니다.

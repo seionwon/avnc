@@ -464,8 +464,7 @@ static void appleOnDisplaysChanged(void *userCtx, const AppleDisplayLayout *layo
     env->DeleteLocalRef(flags);
 }
 
-static void appleOnKeyboardSourceChanged(void *userCtx, const char *sourceId,
-                                         bool secureInput, bool supportsSelection) {
+static void appleOnKeyboardSourceChanged(void *userCtx, const char *sourceId, bool secureInput) {
     auto client = (rfbClient *) userCtx;
     auto obj = getManagedClient(client);
     auto env = context.getEnv();
@@ -474,8 +473,8 @@ static void appleOnKeyboardSourceChanged(void *userCtx, const char *sourceId,
     jstring jSourceId = newStringFromUntrustedUtf8(env, sourceId);
     if (!jSourceId) return;
 
-    jmethodID mid = env->GetMethodID(cls, "cbKeyboardSourceChanged", "(Ljava/lang/String;ZZ)V");
-    env->CallVoidMethod(obj, mid, jSourceId, (jboolean) secureInput, (jboolean) supportsSelection);
+    jmethodID mid = env->GetMethodID(cls, "cbKeyboardSourceChanged", "(Ljava/lang/String;Z)V");
+    env->CallVoidMethod(obj, mid, jSourceId, (jboolean) secureInput);
     env->DeleteLocalRef(jSourceId);
 }
 
@@ -796,25 +795,11 @@ Java_com_gaurav_avnc_vnc_VncClient_nativeIsAppleKeyboardSyncSupported(JNIEnv * /
 
 extern "C"
 JNIEXPORT jboolean JNICALL
-Java_com_gaurav_avnc_vnc_VncClient_nativeSelectKeyboardSource(JNIEnv *env, jobject /*thiz*/,
-                                                              jlong client_ptr, jstring source_id,
-                                                              jboolean clear_after) {
-    auto ex = getClientExtension((rfbClient *) client_ptr);
-    if (!ex->appleClient || !source_id) return JNI_FALSE;
-    auto idStr = env->GetStringUTFChars(source_id, nullptr);
-    if (!idStr) return JNI_FALSE;
-    bool ok = appleRfbSelectKeyboardSource(ex->appleClient, idStr, clear_after == JNI_TRUE);
-    env->ReleaseStringUTFChars(source_id, idStr);
-    return ok ? JNI_TRUE : JNI_FALSE;
-}
-
-extern "C"
-JNIEXPORT jboolean JNICALL
 Java_com_gaurav_avnc_vnc_VncClient_nativeToggleInputSource(JNIEnv * /*env*/, jobject /*thiz*/,
-                                                           jlong client_ptr) {
+                                                           jlong client_ptr, jboolean use_shift) {
     auto ex = getClientExtension((rfbClient *) client_ptr);
     if (!ex->appleClient) return JNI_FALSE;
-    return appleRfbToggleInputSource(ex->appleClient) ? JNI_TRUE : JNI_FALSE;
+    return appleRfbToggleInputSource(ex->appleClient, use_shift == JNI_TRUE) ? JNI_TRUE : JNI_FALSE;
 }
 
 extern "C"

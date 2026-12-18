@@ -109,8 +109,7 @@ typedef struct {
     void (*onCursorPos)(void *userCtx, int x, int y);
     void (*onDisplaysChanged)(void *userCtx, const AppleDisplayLayout *layout,
                               bool supportsSelection);
-    void (*onKeyboardSourceChanged)(void *userCtx, const char *sourceId,
-                                    bool secureInput, bool supportsSelection);
+    void (*onKeyboardSourceChanged)(void *userCtx, const char *sourceId, bool secureInput);
     void (*onCutText)(void *userCtx, const char *text, int len, bool isUtf8);
     void (*onBell)(void *userCtx);
     void (*logInfo)(const char *fmt, ...);
@@ -156,20 +155,9 @@ bool appleRfbSendPointerEvent(AppleRfbClient *client, int x, int y, uint8_t mask
 bool appleRfbSendCutText(AppleRfbClient *client, const char *text, int len, bool isUtf8);
 
 /**
- * Selects a macOS TIS input source via Apple 0x1a SelectKeyboardSource + VoidSymbol key-up.
- * When clearAfter is true, sends a trailing 0x1a("") to clear the server override latch.
+ * Toggle an enabled input mode using Shift+Space (Gureum) or Control+Space (macOS).
  */
-bool appleRfbSelectKeyboardSource(AppleRfbClient *client, const char *sourceId, bool clearAfter);
-
-/**
- * Sends a macOS physical ANSI virtual keyCode via 0x10 EncryptedKeyMessage (or 0x04 fallback).
- */
-bool appleRfbSendMacKeyCode(AppleRfbClient *client, uint16_t macKeyCode, uint32_t keysym, bool down);
-
-/**
- * Toggles macOS input source by sending Control+Space via 0x10 physical keyCodes.
- */
-bool appleRfbToggleInputSource(AppleRfbClient *client);
+bool appleRfbToggleInputSource(AppleRfbClient *client, bool useShift);
 
 /**
  * Sends backspaces followed by UTF-8 BMP text via atomic 0x04 KeyEvents using Apple
@@ -231,8 +219,6 @@ bool appleRfbParseDisplayLayout(const uint8_t *payload, size_t len, AppleDisplay
 bool appleRfbParseKeyboardSource(const uint8_t *payload, size_t len,
                                  char *sourceIdOut, size_t sourceIdCap,
                                  bool *secureInputOut);
-bool appleRfbBuildKeyboardSourceMessage(const char *sourceId,
-                                        uint8_t *out, size_t outCap, size_t *outLen);
 bool appleRfbBuildEncryptedKeyMessage(const uint8_t wrapKey[16],
                                       uint16_t macKeyCode, uint32_t keysym, bool down,
                                       uint8_t out[18]);

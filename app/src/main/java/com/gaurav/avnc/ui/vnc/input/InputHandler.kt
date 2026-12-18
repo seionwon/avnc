@@ -60,10 +60,6 @@ class InputHandler {
     val prefersCommittedTextOnly: Boolean
         get() = dispatcher?.prefersCommittedTextOnly == true
 
-    fun ensureMacNonIme() {
-        dispatcher?.ensureMacNonImeForSoftKeyboard()
-    }
-
     fun onTextInput(deleting: Int, text: String): Boolean {
         val d = dispatcher ?: return false
         if (d.isAppleKeyboardSyncSupported) {
@@ -92,21 +88,25 @@ class InputHandler {
             return d.onAppleTextInput(0, event.characters)
         }
 
-        // Hardware / soft language-switch keys
+        // Only the first down event for a hardware language key may switch the Mac.
+        // Android's own IME handles its local language changes.
+        val softKey = event.deviceId == KeyCharacterMap.VIRTUAL_KEYBOARD ||
+                event.flags and KeyEvent.FLAG_SOFT_KEYBOARD != 0
+        val firstPress = event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0 && !softKey
         when (event.keyCode) {
             KeyEvent.KEYCODE_EISU -> {
-                if (event.action == KeyEvent.ACTION_DOWN) d.onMacLanguageRequest(InputLanguage.ENGLISH)
+                if (firstPress) d.onMacLanguageRequest(InputLanguage.ENGLISH)
                 return true
             }
 
             KeyEvent.KEYCODE_KANA -> {
-                if (event.action == KeyEvent.ACTION_DOWN) d.onMacLanguageRequest(InputLanguage.KOREAN)
+                if (firstPress) d.onMacLanguageRequest(InputLanguage.KOREAN)
                 return true
             }
 
             KeyEvent.KEYCODE_LANGUAGE_SWITCH -> {
                 if (!kmLanguageSwitchToSuper) {
-                    if (event.action == KeyEvent.ACTION_DOWN) d.onMacLanguageToggle()
+                    if (firstPress) d.onMacLanguageToggle()
                     return true
                 }
             }
@@ -117,13 +117,13 @@ class InputHandler {
         // gets turned into Korean jamo (e.g. 'a' -> 'ㅁ') during the transition window.
         // Physical hardware keyboards (deviceId != VIRTUAL_KEYBOARD) are left free to use macOS IME
         // when the user explicitly toggles language with a hardware language-switch key.
-        if (event.deviceId == KeyCharacterMap.VIRTUAL_KEYBOARD &&
+        if (softKey &&
             !event.isCtrlPressed && !event.isAltPressed && !event.isMetaPressed &&
             (event.action == KeyEvent.ACTION_DOWN || event.action == KeyEvent.ACTION_UP)) {
             val uChar = event.getUnicodeChar(event.metaState)
             if ((uChar in 'A'.code..'Z'.code) || (uChar in 'a'.code..'z'.code)) {
                 if (event.action == KeyEvent.ACTION_DOWN) {
-                    d.onMacLanguageRequest(InputLanguage.ENGLISH)
+                    d.onMacSoftKeyboardText()
                 }
                 if (d.shouldPasteAsciiDuringMacIme) {
                     if (event.action == KeyEvent.ACTION_DOWN) {

@@ -12,425 +12,72 @@ import com.gaurav.avnc.vnc.InputLanguage
 import com.gaurav.avnc.vnc.RemoteKeyboardSource
 
 /**
- * Synchronizes Android's on-screen keyboard language (Korean / English) with
- * macOS Screen Sharing's active TIS input source (encoding 1109 / command 0x1a /
- * Control+Space via 0x10).
+ * A keyboard report (1109) describes the current source, not the list of enabled
+ * sources. Selecting a source by ID can enable it globally on the Mac, even if the
+ * user previously removed it. Only use the shortcut for the observed input method.
  *
- * Why a multi-step state machine?
- * macOS `screensharingd` applies `0x1a` (`SelectKeyboardSource`) temporarily until
- * `0x1a("")` clears the override; on modern macOS, clearing may revert to the
- * previous source while placing our target source at the top of the MRU list,
- * after which `Control+Space` permanently switches to it. If a user disabled
- * `Control+Space` in macOS System Settings, this state machine falls back to
- * pinning via `0x1a(id)` without clearing so switching still succeeds.
- *
- * All public methods must be called from the same thread (Main thread in production).
+ * Called on the main thread. No timeout, focus change or late acknowledgement can
+ * trigger a second toggle or start a search for a different layout.
  */
-class MacKeyboardSync(
-        private val selectSource: (sourceId: String, clearAfter: Boolean) -> Unit,
-        private val toggleSource: () -> Unit,
-        private val scheduleTimer: (delayMs: Long, action: () -> Unit) -> () -> Unit,
-        private val stepTimeoutMs: Long = DEFAULT_STEP_TIMEOUT_MS,
-        private val initialFallbackDelayMs: Long = DEFAULT_INITIAL_FALLBACK_MS
-) {
+class MacKeyboardSync(private val toggleSource: (RemoteKeyboardSource) -> Unit) {
+    private var connected = false
+    private var awaitingInitialSource = false
+    private var currentSource: RemoteKeyboardSource? = null
+    private var attemptedEnglish = false
 
-    enum class Phase {
-        IDLE,
-        TOGGLING,
-        SELECTING,
-        LEAVING,
-        RETURNING,
-        PINNING
+    fun onConnected() {
+        if (connected) return
+        connected = true
+        awaitingInitialSource = true
+        // A report may already have arrived during the handshake.
+        handleInitialSource()
     }
 
-    var currentSource: RemoteKeyboardSource? = null
-        private set
-
-    var desiredLanguage: InputLanguage? = null
-        private set
-
-    var phase: Phase = Phase.IDLE
-        private set
-
-    private var sessionActive = false
-    private var supportsSelectionFallback = false
-    private var hasPerformedInitialSync = false
-    private var previousSourceId: String? = null
-    private var rememberedEnglishId: String? = null
-    private var rememberedKoreanId: String? = null
-    private var controlSpaceUnavailable = false
-
-    private var targetLanguage: InputLanguage? = null
-    private var candidates: List<String> = emptyList()
-    private var candidateIndex = 0
-    private var lastSelectedId: String? = null
-    private var cancelStepTimer: (() -> Unit)? = null
-    private var cancelInitialTimer: (() -> Unit)? = null
-
-    /**
-     * Called once the Apple RFB 3.889 session becomes connected.
-     * Immediately synchronizes macOS's input source to match [initialAndroidLanguage]
-     * if encoding 1109 has already arrived, or as soon as it arrives (with a bounded
-     * fallback if the server does not send an unsolicited 1109 on connect).
-     */
-    fun onConnected(initialAndroidLanguage: InputLanguage?, supportsSelection: Boolean) {
-        sessionActive = true
-        supportsSelectionFallback = supportsSelection
-        hasPerformedInitialSync = false
-        if (initialAndroidLanguage != null) {
-            desiredLanguage = initialAndroidLanguage
-        }
-
-        val src = currentSource
-        val desired = desiredLanguage
-        if (src != null) {
-            if (desired != null && !src.secureInput) {
-                hasPerformedInitialSync = true
-                if (!src.matches(desired)) {
-                    startSwitch(desired)
-                }
-            }
-        } else if (desired != null && supportsSelection) {
-            cancelInitialTimer?.invoke()
-            cancelInitialTimer = scheduleTimer(initialFallbackDelayMs) {
-                cancelInitialTimer = null
-                if (sessionActive && currentSource == null && !hasPerformedInitialSync) {
-                    val lang = desiredLanguage ?: return@scheduleTimer
-                    hasPerformedInitialSync = true
-                    startSelecting(lang)
-                }
-            }
-        }
-    }
-
-    /**
-     * Called whenever macOS reports its active input source via encoding 1109.
-     */
     fun onRemoteSourceChanged(source: RemoteKeyboardSource) {
-        cancelInitialTimer?.invoke()
-        cancelInitialTimer = null
-
-        val prev = currentSource
-        val wasSecure = prev?.secureInput == true
-
-        if (source.sourceId.isNotEmpty()) {
-            if (source.isKorean) {
-                rememberedKoreanId = source.sourceId
-            } else if (source.isEnglish) {
-                rememberedEnglishId = source.sourceId
-            }
-            if (prev != null && prev.sourceId.isNotEmpty() && prev.sourceId != source.sourceId) {
-                previousSourceId = prev.sourceId
-            }
-        }
+        if (currentSource != source) attemptedEnglish = false
         currentSource = source
-
-        if (source.secureInput) {
-            resetPhase()
-            return
-        }
-
-        if (!sessionActive) {
-            return
-        }
-
-        val target = targetLanguage
-        when (phase) {
-            Phase.IDLE -> {
-                val desired = desiredLanguage
-                if (desired != null && (!hasPerformedInitialSync || wasSecure)) {
-                    hasPerformedInitialSync = true
-                    if (!source.matches(desired)) {
-                        startSwitch(desired)
-                    }
-                }
-            }
-
-            Phase.TOGGLING -> {
-                controlSpaceUnavailable = false
-                cancelStepTimer?.invoke()
-                cancelStepTimer = null
-                if (target != null && source.matches(target)) {
-                    finishSwitch()
-                } else if (target != null) {
-                    startSelecting(target)
-                } else {
-                    resetPhase()
-                }
-            }
-
-            Phase.SELECTING -> {
-                if (target != null && source.matches(target)) {
-                    cancelStepTimer?.invoke()
-                    cancelStepTimer = null
-                    lastSelectedId = source.sourceId
-                    enterLeaving()
-                }
-            }
-
-            Phase.LEAVING -> {
-                if (target != null && !source.matches(target)) {
-                    cancelStepTimer?.invoke()
-                    cancelStepTimer = null
-                    if (!controlSpaceUnavailable) {
-                        enterReturning()
-                    } else {
-                        enterPinning()
-                    }
-                }
-            }
-
-            Phase.RETURNING -> {
-                controlSpaceUnavailable = false
-                cancelStepTimer?.invoke()
-                cancelStepTimer = null
-                if (target != null && source.matches(target)) {
-                    finishSwitch()
-                } else {
-                    enterPinning()
-                }
-            }
-
-            Phase.PINNING -> {
-                cancelStepTimer?.invoke()
-                cancelStepTimer = null
-                if (target != null && source.matches(target)) {
-                    finishSwitch()
-                } else {
-                    advanceCandidate(pinning = true)
-                }
-            }
-        }
+        handleInitialSource()
     }
 
-    /**
-     * Requests macOS to switch to [language] (called when Android's screen keyboard
-     * switches 한/영 or emits Korean/English characters).
-     */
+    private fun handleInitialSource() {
+        if (!awaitingInitialSource) return
+        val source = currentSource ?: return
+        if (source.sourceId.isBlank() && !source.secureInput) return
+        awaitingInitialSource = false
+        // A secure field consumes the initial request. Do not replay it on exit.
+        onSoftKeyboardText()
+    }
+
+    /** Prepare for Android-composed text only when the Mac confirms Hangul mode. */
+    fun onSoftKeyboardText() {
+        val source = currentSource ?: return
+        if (!connected || source.secureInput || !source.isKorean || attemptedEnglish) return
+        attemptedEnglish = true
+        toggleSource(source)
+    }
+
+    /** Explicit hardware key requests can retry even if a previous shortcut was ignored. */
     fun requestLanguage(language: InputLanguage) {
-        desiredLanguage = language
-        if (!sessionActive) return
-        hasPerformedInitialSync = true
-
-        val src = currentSource
-        if (src?.secureInput == true) {
-            return
-        }
-        if (src != null && src.matches(language)) {
-            if (phase != Phase.IDLE && targetLanguage != language) {
-                resetPhase()
-            }
-            return
-        }
-        if (phase != Phase.IDLE && targetLanguage == language) {
-            return
-        }
-
-        startSwitch(language)
+        val source = currentSource ?: return
+        if (source.matches(language)) return
+        toggleLanguage()
     }
 
-    /**
-     * Toggles between Korean and English (e.g. hardware language-switch key).
-     */
     fun toggleLanguage() {
-        if (!sessionActive) return
-        val current = currentSource?.detectedLanguage() ?: desiredLanguage
-        when (current) {
-            InputLanguage.KOREAN -> requestLanguage(InputLanguage.ENGLISH)
-            InputLanguage.ENGLISH -> requestLanguage(InputLanguage.KOREAN)
-            null -> toggleSource()
-        }
+        val source = currentSource ?: return
+        if (!connected || source.secureInput || source.sourceId.isBlank()) return
+        if (source.isKorean) attemptedEnglish = true
+        toggleSource(source)
     }
 
     fun reset() {
-        sessionActive = false
-        supportsSelectionFallback = false
-        hasPerformedInitialSync = false
+        connected = false
+        awaitingInitialSource = false
         currentSource = null
-        desiredLanguage = null
-        previousSourceId = null
-        rememberedEnglishId = null
-        rememberedKoreanId = null
-        controlSpaceUnavailable = false
-        cancelInitialTimer?.invoke()
-        cancelInitialTimer = null
-        resetPhase()
-    }
-
-    /**************************************************************************
-     * State machine internals
-     **************************************************************************/
-
-    private fun canSelectSource(): Boolean {
-        return currentSource?.supportsSelection ?: supportsSelectionFallback
-    }
-
-    private fun startSwitch(language: InputLanguage) {
-        resetPhase()
-        targetLanguage = language
-        candidates = candidatesFor(language)
-        candidateIndex = 0
-        lastSelectedId = null
-
-        val prevId = previousSourceId
-        val prevMatchesTarget = prevId != null &&
-                RemoteKeyboardSource(prevId).matches(language)
-
-        if (!controlSpaceUnavailable && (prevId == null || prevMatchesTarget)) {
-            enterToggling()
-        } else if (canSelectSource()) {
-            if (controlSpaceUnavailable) {
-                enterPinningCurrentCandidate()
-            } else {
-                startSelecting(language)
-            }
-        } else {
-            enterToggling()
-        }
-    }
-
-    private fun enterToggling() {
-        phase = Phase.TOGGLING
-        toggleSource()
-        armStepTimer {
-            if (phase != Phase.TOGGLING) return@armStepTimer
-            val target = targetLanguage ?: return@armStepTimer
-            if (canSelectSource()) {
-                startSelecting(target)
-            } else {
-                resetPhase()
-            }
-        }
-    }
-
-    private fun startSelecting(language: InputLanguage) {
-        if (!canSelectSource()) {
-            resetPhase()
-            return
-        }
-        targetLanguage = language
-        candidates = candidatesFor(language)
-        candidateIndex = 0
-        sendSelectCandidate(pinning = false)
-    }
-
-    private fun sendSelectCandidate(pinning: Boolean) {
-        if (candidateIndex >= candidates.size) {
-            resetPhase()
-            return
-        }
-        val id = candidates[candidateIndex]
-        lastSelectedId = id
-        phase = if (pinning) Phase.PINNING else Phase.SELECTING
-        selectSource(id, !pinning)
-        armStepTimer {
-            if (phase != Phase.SELECTING && phase != Phase.PINNING) return@armStepTimer
-            advanceCandidate(pinning = (phase == Phase.PINNING))
-        }
-    }
-
-    private fun advanceCandidate(pinning: Boolean) {
-        candidateIndex++
-        if (candidateIndex < candidates.size) {
-            sendSelectCandidate(pinning)
-        } else {
-            resetPhase()
-        }
-    }
-
-    private fun enterLeaving() {
-        phase = Phase.LEAVING
-        armStepTimer {
-            // Did not revert back within timeout -> macOS kept the selected source!
-            if (phase == Phase.LEAVING) {
-                finishSwitch()
-            }
-        }
-    }
-
-    private fun enterReturning() {
-        phase = Phase.RETURNING
-        toggleSource()
-        armStepTimer {
-            if (phase != Phase.RETURNING) return@armStepTimer
-            // Control+Space did not switch back -> disabled on this Mac.
-            controlSpaceUnavailable = true
-            enterPinning()
-        }
-    }
-
-    private fun enterPinning() {
-        val id = lastSelectedId
-        if (!canSelectSource() || id.isNullOrEmpty()) {
-            resetPhase()
-            return
-        }
-        phase = Phase.PINNING
-        selectSource(id, false)
-        armStepTimer {
-            if (phase == Phase.PINNING) {
-                resetPhase()
-            }
-        }
-    }
-
-    private fun enterPinningCurrentCandidate() {
-        if (!canSelectSource()) {
-            resetPhase()
-            return
-        }
-        sendSelectCandidate(pinning = true)
-    }
-
-    private fun finishSwitch() {
-        resetPhase()
-    }
-
-    private fun resetPhase() {
-        cancelStepTimer?.invoke()
-        cancelStepTimer = null
-        phase = Phase.IDLE
-        targetLanguage = null
-        candidates = emptyList()
-        candidateIndex = 0
-        lastSelectedId = null
-    }
-
-    private fun armStepTimer(onTimeout: () -> Unit) {
-        cancelStepTimer?.invoke()
-        cancelStepTimer = scheduleTimer(stepTimeoutMs) {
-            cancelStepTimer = null
-            onTimeout()
-        }
-    }
-
-    private fun candidatesFor(language: InputLanguage): List<String> {
-        val list = ArrayList<String>(4)
-        when (language) {
-            InputLanguage.ENGLISH -> {
-                rememberedEnglishId?.let { list.add(it) }
-                list.add(SOURCE_ABC)
-                list.add(SOURCE_US)
-            }
-
-            InputLanguage.KOREAN -> {
-                rememberedKoreanId?.let { list.add(it) }
-                list.add(SOURCE_KOREAN_2SET)
-                list.add(SOURCE_KOREAN_3SET)
-            }
-        }
-        return list.distinct()
+        attemptedEnglish = false
     }
 
     companion object {
-        const val SOURCE_ABC = "com.apple.keylayout.ABC"
-        const val SOURCE_US = "com.apple.keylayout.US"
-        const val SOURCE_KOREAN_2SET = "com.apple.inputmethod.Korean.2SetKorean"
-        const val SOURCE_KOREAN_3SET = "com.apple.inputmethod.Korean.3SetKorean"
-
-        const val DEFAULT_STEP_TIMEOUT_MS = 350L
-        const val DEFAULT_INITIAL_FALLBACK_MS = 700L
-
         /**
          * Maps an Android IME subtype locale / BCP-47 language tag (e.g. "ko-KR",
          * "ko_KR", "en-US", "en_GB") to [InputLanguage].
@@ -479,7 +126,7 @@ class MacKeyboardSync(
          *   deliver BOTH English and Hangul BMP cleanly with zero clipboard latency or Cmd+V races.
          * - macOS confirmed in an Input Method (`remoteSource != null && remoteSource.isInputMethod`,
          *   e.g. `2SetKorean`): atomic PasteText so macOS TSM never drops Hangul or turns English
-         *   into Korean jamo (`ㅁㅠㅊ`) while MacKeyboardSync switches macOS back to ABC/US.
+         *   into Korean jamo (`ㅁㅠㅊ`). This path works even if the shortcut is disabled.
          */
         fun shouldUsePasteText(text: String, remoteSource: RemoteKeyboardSource?): Boolean {
             if (text.isEmpty()) return false

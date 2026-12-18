@@ -75,6 +75,11 @@ class VncClient(private val observer: Observer) {
     var isAppleKeyboardSyncSupported = false
         private set
 
+    // Receiver and sender run on separate threads. Keep the same snapshot for
+    // repeated reports so an intervening change can invalidate a queued shortcut.
+    @Volatile
+    private var latestKeyboardSource: RemoteKeyboardSource? = null
+
     private var destroyed = false
 
     /**
@@ -284,12 +289,9 @@ class VncClient(private val observer: Observer) {
         }
     }
 
-    fun selectKeyboardSource(sourceId: String, clearAfter: Boolean = true) = ifConnectedAndInteractive {
-        nativeSelectKeyboardSource(nativePtr, sourceId, clearAfter)
-    }
-
-    fun toggleInputSource() = ifConnectedAndInteractive {
-        nativeToggleInputSource(nativePtr)
+    fun toggleInputSource(expected: RemoteKeyboardSource) = ifConnectedAndInteractive {
+        if (latestKeyboardSource === expected && !expected.secureInput && expected.sourceId.isNotBlank())
+            nativeToggleInputSource(nativePtr, expected.isGureum)
     }
 
     fun sendTextDiff(backspaces: Int, text: String) = ifConnectedAndInteractive {
@@ -305,7 +307,8 @@ class VncClient(private val observer: Observer) {
     }
 
     fun pasteText(text: String) = ifConnectedAndInteractive {
-        if (text.isNotEmpty())
+        // The receiving thread can report a password field while this paste waits in the queue.
+        if (text.isNotEmpty() && latestKeyboardSource?.secureInput != true)
             nativePasteText(nativePtr, text.toByteArray(StandardCharsets.UTF_8))
     }
 
@@ -420,8 +423,7 @@ class VncClient(private val observer: Observer) {
     private external fun nativeSendCutText(clientPtr: Long, bytes: ByteArray, isUTF8: Boolean): Boolean
     private external fun nativeIsUTF8CutTextSupported(clientPtr: Long): Boolean
     private external fun nativeIsAppleKeyboardSyncSupported(clientPtr: Long): Boolean
-    private external fun nativeSelectKeyboardSource(clientPtr: Long, sourceId: String, clearAfter: Boolean): Boolean
-    private external fun nativeToggleInputSource(clientPtr: Long): Boolean
+    private external fun nativeToggleInputSource(clientPtr: Long, useShift: Boolean): Boolean
     private external fun nativeSendTextDiff(clientPtr: Long, backspaces: Int, utf8Bytes: ByteArray?): Boolean
     private external fun nativeSendUnicodeText(clientPtr: Long, utf8Bytes: ByteArray): Boolean
     private external fun nativePasteText(clientPtr: Long, utf8Bytes: ByteArray): Boolean
@@ -506,8 +508,11 @@ class VncClient(private val observer: Observer) {
     }
 
     @Keep
-    private fun cbKeyboardSourceChanged(sourceId: String, secureInput: Boolean, supportsSelection: Boolean) {
-        observer.onKeyboardSourceChanged(RemoteKeyboardSource(sourceId, secureInput, supportsSelection))
+    private fun cbKeyboardSourceChanged(sourceId: String, secureInput: Boolean) {
+        val source = RemoteKeyboardSource(sourceId, secureInput)
+        if (latestKeyboardSource == source) return
+        latestKeyboardSource = source
+        observer.onKeyboardSourceChanged(source)
     }
 
 
