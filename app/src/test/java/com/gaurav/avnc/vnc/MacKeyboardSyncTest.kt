@@ -80,9 +80,9 @@ class MacKeyboardSyncTest {
         // Non-BMP emoji always uses PasteText (macOS 0x04 posts 16-bit UniChar)
         assertTrue(MacKeyboardSync.shouldUsePasteText("😀", abc))
         assertTrue(MacKeyboardSync.shouldUsePasteText("😀", null))
-        // Confirmed active macOS Input Method (2SetKorean): safely use atomic PasteText!
-        assertTrue(MacKeyboardSync.shouldUsePasteText("hello", korean))
-        assertTrue(MacKeyboardSync.shouldUsePasteText("한글", korean))
+        // Even a delayed input source report must not turn typing into Cmd+V.
+        assertFalse(MacKeyboardSync.shouldUsePasteText("hello", korean))
+        assertFalse(MacKeyboardSync.shouldUsePasteText("한글", korean))
         // Whitespace/control and secureInput password fields always use 0x04 KeyEvents
         assertFalse(MacKeyboardSync.shouldUsePasteText(" ", korean))
         assertFalse(MacKeyboardSync.shouldUsePasteText("\n", korean))
@@ -230,10 +230,21 @@ class MacKeyboardSyncTest {
     }
 
     @Test
-    fun androidComposedTextCanBeSentWithoutChangingTheGureumLayout() {
-        for (source in listOf(han, qwerty)) {
-            assertTrue(MacKeyboardSync.shouldUsePasteText("안녕 abc", source))
-            assertFalse(MacKeyboardSync.shouldUsePasteText("\n", source))
+    fun typingNeverPastesThePreviousMacClipboard() {
+        for (source in listOf(qwerty, han, korean, abc, us, japanese, RemoteKeyboardSource(), null)) {
+            for (text in listOf("", "a", "ㅎ", "하", "한글", "새 요청입니다. abc 123!", "\n", "\t")) {
+                assertFalse(MacKeyboardSync.shouldUsePasteText(text, source))
+            }
+        }
+    }
+
+    @Test
+    fun pasteFallbackRequiresAnActualSupplementaryCharacterAndANonSecureField() {
+        for (source in listOf(qwerty, han, abc)) {
+            assertFalse(MacKeyboardSync.shouldUsePasteText("\uD83C", source))
+            assertFalse(MacKeyboardSync.shouldUsePasteText("\uDF4E", source))
+            assertTrue(MacKeyboardSync.shouldUsePasteText("사과 🍎", source))
+            assertFalse(MacKeyboardSync.shouldUsePasteText("사과 🍎", source.copy(secureInput = true)))
         }
     }
 }

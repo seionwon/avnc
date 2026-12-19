@@ -112,25 +112,13 @@ class InputHandler {
             }
         }
 
-        // Detect English letters typed directly via soft-keyboard KeyEvents.
-        // If macOS has not yet finished leaving Korean IME, paste the ASCII letter safely so it never
-        // gets turned into Korean jamo (e.g. 'a' -> 'ㅁ') during the transition window.
-        // Physical hardware keyboards (deviceId != VIRTUAL_KEYBOARD) are left free to use macOS IME
-        // when the user explicitly toggles language with a hardware language-switch key.
-        if (softKey &&
-            !event.isCtrlPressed && !event.isAltPressed && !event.isMetaPressed &&
-            (event.action == KeyEvent.ACTION_DOWN || event.action == KeyEvent.ACTION_UP)) {
+        // Queue the language shortcut first, then let KeyHandler forward both
+        // halves of the key even if the reported Mac source changes in between.
+        if (softKey && event.action == KeyEvent.ACTION_DOWN &&
+            !event.isCtrlPressed && !event.isAltPressed && !event.isMetaPressed) {
             val uChar = event.getUnicodeChar(event.metaState)
             if ((uChar in 'A'.code..'Z'.code) || (uChar in 'a'.code..'z'.code)) {
-                if (event.action == KeyEvent.ACTION_DOWN) {
-                    d.onMacSoftKeyboardText()
-                }
-                if (d.shouldPasteAsciiDuringMacIme) {
-                    if (event.action == KeyEvent.ACTION_DOWN) {
-                        d.onApplePasteText(uChar.toChar().toString())
-                    }
-                    return true
-                }
+                d.onMacSoftKeyboardText()
             }
         }
 

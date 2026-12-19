@@ -113,34 +113,15 @@ class MacKeyboardSync(private val toggleSource: (RemoteKeyboardSource) -> Unit) 
                    (c in '\u1100'..'\u11FF')    // Hangul Jamo
         }
 
-        /**
-         * Decides whether [text] should be delivered via transient Apple 0x1f PasteText
-         * (`true`) or directly via atomic 0x04 KeyEvents (`false`).
-         *
-         * Matches macOS `ScreensharingAgent`'s verified behavior:
-         * - Password fields (`secureInput == true`): always KeyEvents.
-         * - Whitespace / control-only (`" "`, `"\n"`, `"\t"`): always KeyEvents.
-         * - Non-BMP (surrogate pairs, e.g. emoji): always PasteText (macOS 0x04 posts 16-bit UniChar).
-         * - macOS confirmed on a non-IME keylayout (`com.apple.keylayout.ABC` / `US`) or
-         *   unreported (`remoteSource == null`): direct 0x04 KeyEvents (`0x01000000 | codepoint`)
-         *   deliver BOTH English and Hangul BMP cleanly with zero clipboard latency or Cmd+V races.
-         * - macOS confirmed in an Input Method (`remoteSource != null && remoteSource.isInputMethod`,
-         *   e.g. `2SetKorean`): atomic PasteText so macOS TSM never drops Hangul or turns English
-         *   into Korean jamo (`ㅁㅠㅊ`). This path works even if the shortcut is disabled.
-         */
+        // A successful clipboard write on the socket does not mean the Mac has
+        // installed it yet. Cmd+V could paste an earlier prompt. Reserve this
+        // fallback for characters the 16-bit macOS key path cannot represent.
         fun shouldUsePasteText(text: String, remoteSource: RemoteKeyboardSource?): Boolean {
-            if (text.isEmpty()) return false
             if (remoteSource?.secureInput == true) return false
-
-            var onlyWhitespaceControl = true
-            for (c in text) {
-                if (Character.isSurrogate(c)) return true
-                if (c != ' ' && c != '\n' && c != '\r' && c != '\t') {
-                    onlyWhitespaceControl = false
-                }
+            for (i in 1 until text.length) {
+                if (Character.isSurrogatePair(text[i - 1], text[i])) return true
             }
-            if (onlyWhitespaceControl) return false
-            return remoteSource != null && remoteSource.isInputMethod
+            return false
         }
     }
 }

@@ -77,8 +77,8 @@ InputView (BaseInputConnection(this, true))
   ▼
 Dispatcher / MacKeyboardSync (1109 KeyboardSource)
   ├─ Password field → key events only
-  ├─ Direct keyboard layout → Unicode key events for BMP characters
-  └─ Input method or non-BMP emoji → committed text via transient paste
+  ├─ BMP text including Hangul and Latin letters → Unicode key events
+  └─ Supplementary characters such as some emoji → transient paste
 ```
 
 ### Using the Mac keyboard
@@ -90,7 +90,9 @@ Dispatcher / MacKeyboardSync (1109 KeyboardSource)
 
 ### Text delivery
 
-`InputView` keeps composing text on Android while a Mac input method is active, including Gureum QWERTY. `appleRfbPasteText` sends committed text via the transient pasteboard when supported, then sends the four Command+V key events together. AVNC attempts to restore the cached clipboard after 1.2 seconds of inactivity. On a direct layout, `appleRfbSendTextDiff` sends edits as Unicode key events. Secure fields use only key events.
+Gureum QWERTY and ABC show Hangul as you compose it on Android. While the Mac still reports a Korean input method, AVNC sends only the committed text. Hangul and Latin letters travel as key events without using the clipboard. If the keyboard commits and submits text in one batch, AVNC sends the final edit before Enter.
+
+When the text includes a character outside the Basic Multilingual Plane (BMP), such as some emoji, AVNC uses the existing transient paste fallback. Password fields never use that fallback.
 
 ---
 

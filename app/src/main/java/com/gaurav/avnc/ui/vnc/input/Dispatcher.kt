@@ -186,25 +186,13 @@ class Dispatcher(private val activity: VncActivity) {
     val isRemoteSecureInput: Boolean
         get() = viewModel.remoteKeyboardSource.value?.secureInput == true
 
-    val shouldPasteAsciiDuringMacIme: Boolean
-        get() {
-            val src = viewModel.remoteKeyboardSource.value
-            return src != null && src.isInputMethod && !src.secureInput
-        }
-
-    /**
-     * When macOS is confirmed to be in an Input Method (e.g. `2SetKorean`),
-     * hold uncommitted Hangul composition locally in Android's IME and only flush committed
-     * text via atomic PasteText (never send rapid BackSpace + Cmd+V per jamo).
-     * When macOS is on ABC/US (or 1109 hasn't reported an IME), allow live atomic 0x04
-     * Unicode diffs so phone keyboards that compose every word never appear dead.
-     */
+    // Gureum's Roman layouts also report themselves as input methods. They
+    // can show the current composition immediately, just like ABC.
     val prefersCommittedTextOnly: Boolean
         get() {
             if (!isAppleKeyboardSyncSupported) return false
             val src = viewModel.remoteKeyboardSource.value ?: return false
-            if (src.secureInput) return false
-            return src.isInputMethod
+            return !src.secureInput && src.isInputMethod && !src.isEnglish
         }
 
     fun onMacSoftKeyboardText() {
@@ -217,10 +205,6 @@ class Dispatcher(private val activity: VncActivity) {
 
     fun onMacLanguageToggle() {
         viewModel.macKeyboardSync.toggleLanguage()
-    }
-
-    fun onApplePasteText(text: String) {
-        viewModel.pasteText(text)
     }
 
     fun onAppleTextInput(deleting: Int, text: String): Boolean {

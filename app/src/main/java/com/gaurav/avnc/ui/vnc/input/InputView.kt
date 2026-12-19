@@ -68,9 +68,8 @@ class InputView(context: Context?, attrs: AttributeSet? = null) : View(context, 
         }
 
     /**
-     * Full-editor InputConnection supporting Hangul/CJK composition, live diffing when
-     * macOS accepts direct 0x04 Unicode keysyms (ABC/US layout), and committed-only
-     * flushing when macOS is in an Input Method (including Gureum QWERTY).
+     * Show live composition on Roman layouts, including Gureum QWERTY.
+     * Hold the marked range locally while a composing Mac IME is active.
      */
     inner class InputConnection : BaseInputConnection(this, true) {
 
@@ -296,11 +295,10 @@ class InputView(context: Context?, attrs: AttributeSet? = null) : View(context, 
 
     fun clearEditorState(flushComposing: Boolean = true, restartIme: Boolean = false) {
         val hadContent = document.isNotEmpty() || sentText.isNotEmpty()
-        if (flushComposing && markedRange != null) {
-            BaseInputConnection.removeComposingSpans(document)
-            syncDocument()
-        }
         BaseInputConnection.removeComposingSpans(document)
+        // An IME can commit text and submit it inside one batch. The marked
+        // range is already gone but endBatchEdit has not sent the text yet.
+        if (flushComposing) syncDocument()
         document.clear()
         sentText = ""
         Selection.setSelection(document, 0)
@@ -313,11 +311,7 @@ class InputView(context: Context?, attrs: AttributeSet? = null) : View(context, 
     }
 
     private fun sendEnterAndReset() {
-        if (markedRange != null) {
-            BaseInputConnection.removeComposingSpans(document)
-            syncDocument()
-        }
-        clearEditorState(flushComposing = false, restartIme = true)
+        clearEditorState(flushComposing = true, restartIme = true)
         inputHandler?.onKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER))
         inputHandler?.onKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ENTER))
     }
