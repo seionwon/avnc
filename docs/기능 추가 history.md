@@ -686,7 +686,7 @@ macOS 화면 공유는 서버가 보내는 모든 데이터(화면 포함)를 AE
 | --- | --- |
 | ID | `hist-20261224-001` |
 | 변경 유형 | 버그 수정 및 사용성 개선 (`Toolbar.kt`, `VirtualKeys.kt`, `LayoutManager.kt`, `VncActivity.kt`, `AppPreferences.kt`, `pref_viewer.xml`, `values-ko/strings.xml`, `app/build.gradle.kts`) |
-| 상태 | 로컬 빌드·단위 테스트·Android 15 에뮬레이터 UI 검증 완료 · GitHub 릴리스 배포 대기 |
+| 상태 | 로컬 빌드·단위 테스트·Android 15 에뮬레이터 UI 검증 완료 · GitHub 릴리스 `v3.3.15-seionwon` 배포 완료 |
 
 #### 1. 기능 목적 및 변경 이유
 
@@ -722,5 +722,5 @@ Android 제스처 탐색(뒤로가기 스와이프) 환경에서 뷰어 왼쪽 �
 
 #### 5. 실제 배포 상태 및 제한 사항
 
-- `downloads/AVNC-v3.3.15-seionwon.apk`와 `.github/README.md`를 갱신했으며, `master` 푸시 및 GitHub 릴리스 배포 진행 예정입니다.
+- 2026-12-24에 `master`(`8b7ea80`)로 커밋·푸시하고 `downloads/AVNC-v3.3.15-seionwon.apk`와 `.github/README.md`를 갱신해 GitHub 릴리스 [`v3.3.15-seionwon`](https://github.com/seionwon/avnc/releases/tag/v3.3.15-seionwon)으로 배포했습니다(업로드된 APK 크기 `10,152,672 bytes`, SHA-256 `34cc102fa19b58559b31f23035a1a076af1feb441d36893c09ec47392020b934` 일치 확인).
 - 실제 스마트폰(삼성 One UI 등)에서의 실기기 확인은 수행하지 않았으며, Android 15 에뮬레이터 기준으로 검증했습니다.
