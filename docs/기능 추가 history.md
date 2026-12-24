@@ -676,3 +676,51 @@ macOS 화면 공유는 서버가 보내는 모든 데이터(화면 포함)를 AE
 안드로이드 15 에뮬레이터와 모의 맥 화면 공유 서버에서 구름 QWERTY 및 ABC를 시험했습니다. 클립보드 갱신을 보류한 조건에서 구름 QWERTY의 한글·영문·받아쓰기 입력에 포함된 자동 붙여넣기가 11회에서 0회로 줄었습니다. 글자 확정과 전송을 동시에 요청했을 때도 `갑` 다음에 Enter가 한 번 전달됐습니다. JVM 단위 검사 21개, 안드로이드 입력 검사 45개, 한영 전환·암호 입력·보기 전용 등을 포함한 전송 검사 25개가 통과했습니다. 실제 휴대전화와 맥을 연결한 검증은 하지 않았습니다.
 
 기존 APK와 같은 서명으로 빌드했습니다. CodeMemo 프로젝트의 설치 파일은 `downloads/AVNC-v3.3.14-seionwon.apk`입니다. GitHub 릴리스는 발행하지 않았습니다.
+
+---
+
+<a id="hist-20261224-001"></a>
+### 2026-12-24 17:34:27 +09:00 — 도구 모음 열기 버튼 기본 표시 및 가상 키 접근성·레이아웃 수정 (`v3.3.15-seionwon`)
+
+| 항목 | 내용 |
+| --- | --- |
+| ID | `hist-20261224-001` |
+| 변경 유형 | 버그 수정 및 사용성 개선 (`Toolbar.kt`, `VirtualKeys.kt`, `LayoutManager.kt`, `VncActivity.kt`, `AppPreferences.kt`, `pref_viewer.xml`, `values-ko/strings.xml`, `app/build.gradle.kts`) |
+| 상태 | 로컬 빌드·단위 테스트·Android 15 에뮬레이터 UI 검증 완료 · GitHub 릴리스 배포 대기 |
+
+#### 1. 기능 목적 및 변경 이유
+
+Android 제스처 탐색(뒤로가기 스와이프) 환경에서 뷰어 왼쪽 가장자리 스와이프로 도구 모음을 열기 어려워, 한 번 닫은 가상 키 바(`Esc`, `Tab`, `Ctrl`, `Shift`, `Alt`, 화살표 키 등)를 다시 꺼내지 못하던 문제를 해결했습니다. 아울러 도구 모음 열기 버튼과 가상 키 표시/키보드 연동 경로의 버그도 함께 수정했습니다.
+
+#### 2. 열기 위치 및 사용 방법
+
+- **뷰어 화면 왼쪽(또는 오른쪽) 가장자리**: 서버에 연결하면 반투명 **도구 모음 열기 버튼**(`open_toolbar_btn`)이 기본으로 표시됩니다.
+  - **탭**: 도구 모음을 바로 엽니다(시스템 뒤로가기 제스처와 충돌하지 않음). 도구 모음의 두 번째 키보드 아이콘(**가상 키 표시**)을 누르면 `Esc`와 화살표 키 등이 있는 가상 키 바가 열립니다.
+  - **위아래 드래그**: 화면 가장자리를 따라 원하는 높이로 옮길 수 있으며 위치가 저장됩니다(드래그 직후 도구 모음이 잘못 열리지 않도록 수정).
+- **설정 변경**: `설정 → 뷰어 → 도구 모음 → 열기 버튼 표시`에서 버튼 표시 여부를 끌 수 있습니다.
+
+#### 3. 주요 수정 내용 및 동작
+
+- **도구 모음 열기 버튼 기본 활성화 및 드래그·위치 버그 수정 (`AppPreferences.kt`, `pref_viewer.xml`, `Toolbar.kt`, `values-ko/strings.xml`)**:
+  - `toolbar_open_with_button` 기본값을 `true`로 변경하고, 누락돼 있던 한국어 문자열(`열기 버튼 표시`, `도구 모음 열기`)을 추가했습니다.
+  - 접속 직후 버튼이 처음 `VISIBLE`이 될 때 상단에 붙어 있던 문제를 고쳐 저장된 높이(기본 세로 중앙)로 바로 배치하고, 드래그 후 손을 뗄 때 클릭으로 오인해 도구 모음이 열리는 문제와 비정상 `verticalBias`(`NaN`/0 높이) 방어를 추가했습니다. PiP 모드에서는 버튼을 숨깁니다.
+  - `VncActivity`에서 `profileLive` 관찰을 `state` 관찰보다 먼저 등록하고 `Toolbar.initialize()` 중복 실행을 막았습니다.
+- **제스처 제외 영역(`systemGestureExclusionRects`) 보정 (`Toolbar.kt`, `LayoutManager.kt`)**:
+  - `drawerLayout` 레이아웃 변경과 IME 표시/숨김 시에도 제외 영역을 갱신합니다.
+  - 비전체화면 또는 키보드가 열린 상태(Android의 200dp 제한 적용 구간)에서는 제외 영역이 위쪽부터 잘리지 않도록 열기 버튼/도구 모음 중심 기준으로 200dp 창을 가운데 정렬합니다.
+- **가상 키 복원 및 키보드 연동 수정 (`VirtualKeys.kt`, `LayoutManager.kt`)**:
+  - 도구 모음의 **가상 키 표시** 버튼을 누르면 `openedWithKb`를 해제해 키보드를 닫아도 유지되도록 하고, 가상 키 바가 `서버로 텍스트 보내기` 페이지에 머물러 있었더라도 `Esc`/화살표 키 페이지(첫 페이지)로 돌아오게 수정했습니다.
+  - `LayoutManager`에서 `rootView.paddingBottom != 0` 추정 대신 실제 IME 표시 전환(`wasImeVisible` 비교)으로 `onKeyboardOpen()`/`onKeyboardClose()`를 호출해 비전체화면·탐색 모음 환경에서 가상 키가 즉시 닫히거나 백그라운드 복귀 후 열리지 않던 문제를 수정했습니다.
+- **버전 갱신 (`app/build.gradle.kts`)**: 포크 버전 규칙에 따라 `versionCode = 67`, `versionName = "3.3.15-seionwon"`으로 올렸습니다.
+
+#### 4. 검증 결과
+
+- **Android JVM 단위 테스트** (`./gradlew :app:testDebugUnitTest --no-daemon`): **25/25 통과** (`ToolbarLayoutTest` 4개 신규 포함: 열기 버튼 Y좌표 클램핑·비유한 값 방어·몰입/비몰입 200dp 제스처 제외 범위 계산).
+- **Android 15 에뮬레이터 계측 테스트** (`VncActivityTest` 3개 + `VirtualKeysTest` 9개): **12/12 통과** (기본 열기 버튼 표시, 설정으로 숨기기, 닫힌 가상 키를 열기 버튼→도구 모음으로 재표시, 텍스트 입력 페이지에서 `Esc`/화살표 페이지로 복귀, 비전체화면 `키보드로 열기` 포함).
+- **Android 15 에뮬레이터 시각·동작 검증**: `run_info_show_virtual_keys = false` 상태에서 업그레이드 시뮬레이션, 열기 버튼 초기 중앙 배치, 드래그 이동(오클릭 없음), 탭→도구 모음→가상 키 표시(`Esc`·화살표 키 확인), 키보드 표시 시 `mSystemGestureExclusion` 200dp 중앙 정렬(`(0,358,126,883)`), 다크 모드 화면 확인 완료.
+- **APK 빌드** (`./gradlew :app:assembleDebug --no-daemon`): `app/build/outputs/apk/debug/AVNC-v3.3.15-seionwon.apk` 및 `downloads/AVNC-v3.3.15-seionwon.apk` (`10,152,672 bytes`, `9.7 MiB`, SHA-256 `34cc102fa19b58559b31f23035a1a076af1feb441d36893c09ec47392020b934`).
+
+#### 5. 실제 배포 상태 및 제한 사항
+
+- `downloads/AVNC-v3.3.15-seionwon.apk`와 `.github/README.md`를 갱신했으며, `master` 푸시 및 GitHub 릴리스 배포 진행 예정입니다.
+- 실제 스마트폰(삼성 One UI 등)에서의 실기기 확인은 수행하지 않았으며, Android 15 에뮬레이터 기준으로 검증했습니다.

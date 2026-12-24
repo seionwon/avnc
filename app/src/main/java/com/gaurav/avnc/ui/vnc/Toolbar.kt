@@ -32,6 +32,7 @@ import androidx.core.view.marginTop
 import androidx.drawerlayout.widget.DrawerLayout
 import com.gaurav.avnc.R
 import com.gaurav.avnc.model.ServerProfile
+import com.gaurav.avnc.util.isTrue
 import com.gaurav.avnc.vnc.RemoteDisplayState
 
 /**
@@ -70,8 +71,13 @@ class Toolbar(private val activity: VncActivity) {
     private val openerButton = activity.binding.openToolbarBtn
     private val flyouts = mutableMapOf<ToggleButton, View>()
     private var showKeyboardOnDrawerClosed = false
+    private var initialized = false
+    private var openerVerticalBias = 0.5f
 
     fun initialize() {
+        if (initialized) return
+        initialized = true
+
         binding.keyboardBtn.setOnClickListener {
             showKeyboardOnDrawerClosed = true
             close()
@@ -87,7 +93,10 @@ class Toolbar(private val activity: VncActivity) {
         // Root view is transparent. Click on it should work just like a click in scrim area
         drawerView.setOnClickListener { close() }
 
-        viewModel.inPiPMode.observe(activity) { if (it) close() }
+        viewModel.inPiPMode.observe(activity) {
+            if (it) close()
+            updateOpenerBtnVisibility(viewModel.connected)
+        }
 
         setupAlignment()
         setupFlyouts()
@@ -109,11 +118,21 @@ class Toolbar(private val activity: VncActivity) {
     }
 
     fun onStateChange(isConnected: Boolean) {
+        updateLockMode(isConnected)
+        updateOpenerBtnVisibility(isConnected)
+        if (openWithButton && isConnected)
+            updateOpenerBtnPosition(openerButton, openerVerticalBias)
         if (Build.VERSION.SDK_INT >= 29)
             updateGestureExclusionRect()
+    }
 
-        updateLockMode(isConnected)
-        openerButton.isVisible = openWithButton && isConnected
+    fun onImeVisibilityChanged() {
+        if (Build.VERSION.SDK_INT >= 29)
+            updateGestureExclusionRect()
+    }
+
+    private fun updateOpenerBtnVisibility(isConnected: Boolean) {
+        openerButton.isVisible = openWithButton && isConnected && !viewModel.inPiPMode.isTrue
     }
 
     /**
@@ -322,9 +341,11 @@ class Toolbar(private val activity: VncActivity) {
      */
     private fun setupGestureExclusionRect() {
         if (Build.VERSION.SDK_INT >= 29) {
-            binding.primaryButtons.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            val listener = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
                 updateGestureExclusionRect()
             }
+            binding.primaryButtons.addOnLayoutChangeListener(listener)
+            drawerLayout.addOnLayoutChangeListener(listener)
         }
     }
 
@@ -334,25 +355,48 @@ class Toolbar(private val activity: VncActivity) {
      */
     @RequiresApi(29)
     private fun updateGestureExclusionRect() {
-        if (!openWithSwipe || !viewModel.connected) {
+        if ((!openWithSwipe && !openWithButton) || !viewModel.connected || viewModel.inPiPMode.isTrue) {
             drawerLayout.systemGestureExclusionRects = listOf()
-        } else {
-            // Area covered by primaryButtons, in drawerLayout's coordinate space
-            val rect = getActionableToolbarRect()
+            return
+        }
 
-            if (viewModel.pref.viewer.fullscreen) {
-                // For fullscreen activities, Android does not enforce the height limit of exclusion area.
-                // We could use the entire height for opening toolbar, but that will completely disable gestures.
-                // So we pad by one-third of available space in each direction
-                val padding = (drawerLayout.height - rect.height()) / 6
-                if (padding > 0) {
-                    rect.top -= padding
-                    rect.bottom += padding
+        val rects = mutableListOf<Rect>()
+        val isImmersive = viewModel.pref.viewer.fullscreen && !viewModel.isImeVisible
+        val maxNonImmersiveHeight = (200 * activity.resources.displayMetrics.density).toInt()
+        val openerVisible = openWithButton && openerButton.isVisible && openerButton.width > 0 && openerButton.height > 0
+        val openerCenterY = if (openerVisible) (openerButton.y + openerButton.height / 2f).toInt() else null
+
+        if (openWithSwipe) {
+            val toolbarRect = getActionableToolbarRect()
+            if (!toolbarRect.isEmpty) {
+                val range = calculateSwipeExclusionRange(
+                        toolbarTop = toolbarRect.top,
+                        toolbarBottom = toolbarRect.bottom,
+                        containerHeight = drawerLayout.height,
+                        maxNonImmersiveHeight = maxNonImmersiveHeight,
+                        isImmersive = isImmersive,
+                        anchorCenterY = openerCenterY
+                )
+                if (!range.isEmpty()) {
+                    rects += Rect(toolbarRect.left, range.first, toolbarRect.right, range.last)
                 }
             }
-
-            drawerLayout.systemGestureExclusionRects = listOf(rect)
         }
+
+        if (openerVisible) {
+            val btnRect = Rect()
+            openerButton.getHitRect(btnRect)
+            if (drawerView.layoutDirection == View.LAYOUT_DIRECTION_LTR) {
+                btnRect.left = 0
+            } else {
+                btnRect.right = drawerLayout.width
+            }
+            if (rects.none { it.contains(btnRect) }) {
+                rects += btnRect
+            }
+        }
+
+        drawerLayout.systemGestureExclusionRects = rects
     }
 
     private fun setupFlyouts() {
@@ -447,15 +491,19 @@ class Toolbar(private val activity: VncActivity) {
             return
 
         val runInfo = viewModel.pref.runInfo
-        var verticalBias = runInfo.toolbarOpenerBtnVerticalBias
+        openerVerticalBias = runInfo.toolbarOpenerBtnVerticalBias.takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: 0.5f
         val openerButtonParent = (openerButton.parent as ViewGroup)
+        var isDragging = false
 
         val gestureListener = object : GestureDetector.SimpleOnGestureListener() {
             override fun onScroll(e1: MotionEvent?, e2: MotionEvent, distanceX: Float, distanceY: Float): Boolean {
                 val parentHeight = openerButtonParent.height
+                if (parentHeight <= 0) return false
+                isDragging = true
                 val parentTouchY = openerButton.y + e2.y
-                verticalBias = parentTouchY / parentHeight
-                updateOpenerBtnPosition(openerButton, verticalBias)
+                openerVerticalBias = ((parentTouchY - openerButton.height / 2f) / parentHeight).coerceIn(0f, 1f)
+                updateOpenerBtnPosition(openerButton, openerVerticalBias)
+                if (Build.VERSION.SDK_INT >= 29) updateGestureExclusionRect()
                 return true
             }
         }
@@ -463,24 +511,90 @@ class Toolbar(private val activity: VncActivity) {
         gestureDetector.setIsLongpressEnabled(false)
 
         openerButton.setOnTouchListener { v, e ->
-            if (e.actionMasked == MotionEvent.ACTION_UP && verticalBias != runInfo.toolbarOpenerBtnVerticalBias)
-                runInfo.toolbarOpenerBtnVerticalBias = verticalBias // Save position
+            if (e.actionMasked == MotionEvent.ACTION_DOWN) {
+                isDragging = false
+            }
 
             gestureDetector.onTouchEvent(e)
-            v.onTouchEvent(e)
+
+            if (isDragging) {
+                if (e.actionMasked == MotionEvent.ACTION_UP || e.actionMasked == MotionEvent.ACTION_CANCEL) {
+                    if (openerVerticalBias != runInfo.toolbarOpenerBtnVerticalBias)
+                        runInfo.toolbarOpenerBtnVerticalBias = openerVerticalBias // Save position
+                    isDragging = false
+                }
+                v.isPressed = false
+                true
+            } else {
+                v.onTouchEvent(e)
+            }
         }
         openerButton.setOnClickListener { open() }
 
-        openerButtonParent.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
-            updateOpenerBtnPosition(openerButton, verticalBias)
+        val repositionListener = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            updateOpenerBtnPosition(openerButton, openerVerticalBias)
+            if (Build.VERSION.SDK_INT >= 29) updateGestureExclusionRect()
         }
+        openerButtonParent.addOnLayoutChangeListener(repositionListener)
+        openerButton.addOnLayoutChangeListener(repositionListener)
     }
 
     private fun updateOpenerBtnPosition(btn: View, verticalBias: Float) {
         val parentHeight = (btn.parent as ViewGroup).height
-        val minY = btn.marginTop
-        val maxY = parentHeight - btn.height - btn.marginBottom
-        val y = (parentHeight * verticalBias).toInt().coerceAtMost(maxY).coerceAtLeast(minY)
-        btn.y = y.toFloat()
+        if (parentHeight <= 0 || btn.height <= 0) return
+        val y = calculateOpenerBtnY(parentHeight, btn.height, btn.marginTop, btn.marginBottom, verticalBias)
+        if (btn.y != y) btn.y = y
+    }
+
+    companion object {
+        internal fun calculateOpenerBtnY(
+                parentHeight: Int,
+                btnHeight: Int,
+                marginTop: Int,
+                marginBottom: Int,
+                verticalBias: Float
+        ): Float {
+            if (parentHeight <= 0 || btnHeight <= 0) return marginTop.toFloat()
+            val minY = marginTop
+            val maxY = maxOf(minY, parentHeight - btnHeight - marginBottom)
+            val safeBias = if (verticalBias.isFinite()) verticalBias.coerceIn(0f, 1f) else 0.5f
+            return (parentHeight * safeBias).toInt().coerceIn(minY, maxY).toFloat()
+        }
+
+        internal fun calculateSwipeExclusionRange(
+                toolbarTop: Int,
+                toolbarBottom: Int,
+                containerHeight: Int,
+                maxNonImmersiveHeight: Int,
+                isImmersive: Boolean,
+                anchorCenterY: Int? = null
+        ): IntRange {
+            if (toolbarBottom <= toolbarTop || containerHeight <= 0) return IntRange.EMPTY
+
+            var top = toolbarTop.coerceIn(0, containerHeight)
+            var bottom = toolbarBottom.coerceIn(top, containerHeight)
+            val height = bottom - top
+            if (height <= 0) return IntRange.EMPTY
+
+            if (isImmersive) {
+                // For fullscreen activities without IME, Android does not enforce the 200dp cap.
+                // Pad by one-third of remaining space in each direction so edge swipes are easy
+                // while leaving top/bottom corners for system gestures.
+                val padding = (containerHeight - height) / 6
+                if (padding > 0) {
+                    top = (top - padding).coerceAtLeast(0)
+                    bottom = (bottom + padding).coerceAtMost(containerHeight)
+                }
+            } else if (maxNonImmersiveHeight > 0 && height > maxNonImmersiveHeight) {
+                // Outside immersive mode (non-fullscreen or IME open), Android clips anything
+                // taller than 200dp from the top down. Center the 200dp window around the
+                // opener button (or toolbar center) so the natural thumb zone stays excluded.
+                val targetCenter = (anchorCenterY ?: ((top + bottom) / 2)).coerceIn(0, containerHeight)
+                val maxTop = (containerHeight - maxNonImmersiveHeight).coerceAtLeast(0)
+                top = (targetCenter - maxNonImmersiveHeight / 2).coerceIn(0, maxTop)
+                bottom = (top + maxNonImmersiveHeight).coerceAtMost(containerHeight)
+            }
+            return top..bottom
+        }
     }
 }

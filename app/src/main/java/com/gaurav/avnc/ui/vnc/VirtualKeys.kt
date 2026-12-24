@@ -79,8 +79,17 @@ class VirtualKeys(private val activity: VncActivity, private val inputHandler: I
     fun show(saveVisibility: Boolean = false) {
         init()
         container?.visibility = View.VISIBLE
+        if (saveVisibility) {
+            openedWithKb = false
+            pref.runInfo.showVirtualKeys = true
+            (stub.binding as? VirtualKeysBinding)?.let { binding ->
+                if (binding.pager.currentItem != 0) {
+                    binding.pager.setCurrentItem(0, false)
+                    pref.runInfo.virtualKeysTextBoxVisible = false
+                }
+            }
+        }
         updateTextBoxFocusability()
-        if (saveVisibility) pref.runInfo.showVirtualKeys = true
     }
 
     fun hide(saveVisibility: Boolean = false) {
@@ -133,8 +142,15 @@ class VirtualKeys(private val activity: VncActivity, private val inputHandler: I
     }
 
     fun onConnected() {
-        if (pref.runInfo.showVirtualKeys && !viewModel.inPiPMode.isTrue)
-            show()
+        if (pref.runInfo.showVirtualKeys) {
+            if (viewModel.inPiPMode.isTrue) {
+                init()
+                hide()
+                closedByPiPMode = true
+            } else {
+                show()
+            }
+        }
     }
 
     fun releaseMetaKeys() {

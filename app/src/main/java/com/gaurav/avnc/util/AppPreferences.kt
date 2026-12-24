@@ -37,7 +37,7 @@ class AppPreferences(context: Context) {
         val keepScreenOn; get() = prefs.getBoolean("keep_screen_on", true)
         val toolbarAlignment; get() = prefs.getString("toolbar_alignment", "start")
         val toolbarOpenWithSwipe; get() = prefs.getBoolean("toolbar_open_with_swipe", true)
-        val toolbarOpenWithButton; get() = prefs.getBoolean("toolbar_open_with_button", false)
+        val toolbarOpenWithButton; get() = prefs.getBoolean("toolbar_open_with_button", true)
         val zoomMax; get() = prefs.getInt("zoom_max", 500) / 100F
         val zoomMin; get() = prefs.getInt("zoom_min", 50) / 100F
         val perOrientationZoom; get() = prefs.getBoolean("per_orientation_zoom", true)

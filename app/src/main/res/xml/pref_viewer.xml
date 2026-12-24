@@ -88,7 +88,7 @@
             app:title="@string/pref_toolbar_open_with_swipe" />
 
         <SwitchPreference
-            app:defaultValue="false"
+            app:defaultValue="true"
             app:key="toolbar_open_with_button"
             app:title="@string/pref_toolbar_open_with_button" />
 

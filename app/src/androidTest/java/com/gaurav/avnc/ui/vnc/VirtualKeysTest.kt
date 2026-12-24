@@ -107,6 +107,55 @@ class VirtualKeysTest : VncSessionTest() {
     }
 
     @Test
+    fun reopenVirtualKeysViaToolbarButton() {
+        targetPrefs.edit { putBoolean("run_info_show_virtual_keys", false) }
+
+        vncSession.run {
+            onView(withText("Esc")).check(doesNotExist())
+            onView(withId(R.id.open_toolbar_btn)).checkWillBeDisplayed().doClick()
+            onView(withId(R.id.virtual_keys_btn)).checkWillBeDisplayed().doClick()
+
+            onView(withText("Esc")).checkWillBeDisplayed()
+            onView(withContentDescription("Up")).checkIsDisplayed()
+            onView(withContentDescription("Left")).checkIsDisplayed()
+            onView(withContentDescription("Right")).checkIsDisplayed()
+            onView(withContentDescription("Down")).checkIsDisplayed()
+        }
+    }
+
+    @Test
+    fun toolbarVirtualKeysButtonReturnsFromTextBoxToKeys() {
+        targetPrefs.edit { putBoolean("run_info_virtual_keys_textbox_visible", true) }
+
+        vncSession.run {
+            onView(withHint(R.string.hint_send_text_to_server)).checkWillBeDisplayed()
+            onView(withId(R.id.open_toolbar_btn)).checkWillBeDisplayed().doClick()
+            onView(withId(R.id.virtual_keys_btn)).checkWillBeDisplayed().doClick()
+
+            onView(withText("Esc")).checkWillBeDisplayed()
+            onView(withContentDescription("Up")).checkIsDisplayed()
+        }
+    }
+
+    @Test
+    fun openAlongWithKeyboardNonFullscreen() {
+        targetPrefs.edit {
+            putBoolean("fullscreen_display", false)
+            putBoolean("vk_open_with_keyboard", true)
+            putBoolean("run_info_show_virtual_keys", false)
+        }
+
+        vncSession.run {
+            onView(withId(R.id.open_toolbar_btn)).checkWillBeDisplayed().doClick()
+            onView(withId(R.id.keyboard_btn)).checkWillBeDisplayed().doClick()
+            onIdle()
+
+            onView(withText("Esc")).checkWillBeDisplayed()
+            onView(withContentDescription("Up")).checkIsDisplayed()
+        }
+    }
+
+    @Test
     fun openAlongWithKeyboard() {
         targetPrefs.edit {
             putBoolean("vk_open_with_keyboard", true)

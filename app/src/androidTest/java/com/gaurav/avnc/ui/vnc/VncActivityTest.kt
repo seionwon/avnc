@@ -450,15 +450,22 @@ class VncActivityTest : VncSessionTest() {
 
     @Test
     fun openToolbarWithButton() {
-        targetPrefs.edit {
-            putBoolean("toolbar_open_with_button", true)
-        }
-
         vncSession.run {
             onView(withId(R.id.open_toolbar_btn)).checkWillBeDisplayed().doClick()
             onView(withId(R.id.keyboard_btn)).checkWillBeDisplayed()
             onView(withId(R.id.virtual_keys_btn)).checkIsDisplayed()
             onView(withId(R.id.zoom_options_toggle)).checkIsDisplayed()
+        }
+    }
+
+    @Test
+    fun openToolbarButtonCanBeHidden() {
+        targetPrefs.edit {
+            putBoolean("toolbar_open_with_button", false)
+        }
+
+        vncSession.run {
+            onView(withId(R.id.open_toolbar_btn)).checkIsNotDisplayed()
         }
     }
 }

@@ -118,8 +118,8 @@ class VncActivity : AppCompatActivity() {
                     message,
                     Bundle().apply { putString("session", viewModel.clipboardSessionId) })
         }
-        viewModel.state.observe(this) { onClientStateChanged(it) }
         viewModel.profileLive.observe(this) { onProfileUpdated() }
+        viewModel.state.observe(this) { onClientStateChanged(it) }
         viewModel.capturePointer.observe(this) { updatePointerCapture(it) }
         viewModel.remoteKeyboardSource.observe(this) { binding.inputView.onRemoteKeyboardSourceChanged() }
 

@@ -17,8 +17,8 @@ android {
         applicationId = "com.gaurav.avnc"
         minSdk = 21
         targetSdk = 36
-        versionCode = 66
-        versionName = "3.3.14-seionwon"
+        versionCode = 67
+        versionName = "3.3.15-seionwon"
 
         javaCompileOptions {
             annotationProcessorOptions {

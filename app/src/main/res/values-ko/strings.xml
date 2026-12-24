@@ -68,6 +68,7 @@
     <string name="desc_discovery_stop_btn">서버 검색 중지</string>
     <string name="desc_discovery_running">네트워크에서 서버 검색</string>
     <string name="desc_keyboard_btn">키보드 열기</string>
+    <string name="desc_toolbar_btn">도구 모음 열기</string>
     <string name="desc_virtual_keys_btn">가상 키 표시</string>
     <string name="desc_reset_zoom_btn">확대/축소 재설정</string>
     <string name="desc_retry_connection_btn">다시 연결</string>
@@ -215,6 +216,7 @@
     <string name="tip_toolbar_usage">가장자리에서 스와이프 인하여 도구 모음을 엽니다. 키보드를 열거나 제스처 스타일을 변경하거나 줌을 재설정하는 데 사용합니다.</string>
     <string name="desc_lock_zoom_btn">잠금 줌</string>
     <string name="pref_toolbar_open_with_swipe">가장자리에서 열리도록 스와이프 인</string>
+    <string name="pref_toolbar_open_with_button">열기 버튼 표시</string>
     <string name="pref_show_gesture_style_toggle">토글 스타일 표시</string>
     <string name="title_enable_wol">원격 PC 켜기</string>
     <string name="title_load_defaults">기본값 로드</string>

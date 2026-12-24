@@ -239,13 +239,16 @@ class LayoutManager(private val activity: VncActivity) {
     }
 
     private fun applyOpaqueInsets(opaqueInsets: Insets) {
+        val wasImeVisible = viewModel.isImeVisible
         val imeVisible = windowInsets.isVisible(Type.ime())
         viewModel.isImeVisible = imeVisible
         activity.binding.inputView.onImeVisibilityChanged(imeVisible)
 
-        // Guess if IME is closing
-        if (!imeVisible && rootView.paddingBottom != 0)
-            activity.virtualKeys.onKeyboardClose()
+        if (imeVisible != wasImeVisible) {
+            if (imeVisible) activity.virtualKeys.onKeyboardOpen()
+            else activity.virtualKeys.onKeyboardClose()
+            activity.toolbar.onImeVisibilityChanged()
+        }
 
         val insets = windowInsetsToViewInsets(opaqueInsets, rootView)
         if (rootView.paddingRight != insets.right || rootView.paddingBottom != insets.bottom)
